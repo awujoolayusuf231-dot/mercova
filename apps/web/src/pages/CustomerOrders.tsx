@@ -185,7 +185,7 @@ export default function CustomerOrders() {
 
   async function reportPayment(event: FormEvent<HTMLFormElement>, order: MarketplaceOrder) {
     event.preventDefault();
-    await runAction(order.id, () => supabase.rpc('report_marketplace_order_payment', {
+    await runAction(order.id, async () => await supabase.rpc('report_marketplace_order_payment', {
       p_order_id: order.id,
       p_payment_method: paymentMethods[order.id] ?? order.payment_methods_snapshot[0],
       p_payment_reference: paymentReferences[order.id]?.trim() || null,
@@ -195,7 +195,7 @@ export default function CustomerOrders() {
 
   async function cancelOrder(event: FormEvent<HTMLFormElement>, order: MarketplaceOrder) {
     event.preventDefault();
-    await runAction(order.id, () => supabase.rpc('cancel_marketplace_order', {
+    await runAction(order.id, async () => await supabase.rpc('cancel_marketplace_order', {
       p_order_id: order.id,
       p_reason: cancelReasons[order.id]?.trim() || 'Customer requested cancellation before payment.',
     }));
@@ -203,14 +203,14 @@ export default function CustomerOrders() {
 
   async function disputeOrder(event: FormEvent<HTMLFormElement>, order: MarketplaceOrder) {
     event.preventDefault();
-    await runAction(order.id, () => supabase.rpc('dispute_marketplace_order', {
+    await runAction(order.id, async () => await supabase.rpc('dispute_marketplace_order', {
       p_order_id: order.id,
       p_reason: disputeReasons[order.id]?.trim() || '',
     }));
   }
 
   async function confirmReceived(order: MarketplaceOrder) {
-    await runAction(order.id, () => supabase.rpc('advance_marketplace_order', {
+    await runAction(order.id, async () => await supabase.rpc('advance_marketplace_order', {
       p_order_id: order.id, p_action: 'confirm_received',
     }));
   }
