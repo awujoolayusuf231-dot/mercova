@@ -315,28 +315,101 @@ async function handlePaystackEvent(event: any) {
   if (event.event === "charge.success") {
     const reference = String(data.reference ?? "");
     if (!reference) return;
+    const verified = await paystackRequest("/transaction/verify/" + encodeURIComponent(reference));
+    if (verified.status !== "success" || String(verified.currency).toUpperCase() !== String(data.currency ?? verified.currency).toUpperCase()) {
+      throw new Error("Paystack transaction verification failed.");
+    }
     const { data: payment } = await supabase.from("billing_payments").select("*")
       .eq("provider", "paystack").eq("reference", reference).maybeSingle();
-    if (!payment || payment.status === "succeeded") return;
-    const verified = await paystackRequest("/transaction/verify/" + encodeURIComponent(reference));
-    if (verified.status !== "success" || Number(verified.amount) !== Number(payment.amount_minor) ||
-        String(verified.currency).toUpperCase() !== String(payment.currency).trim().toUpperCase()) {
-      throw new Error("Paystack transaction verification did not match the expected payment.");
+    if (payment) {
+      if (payment.status !== "succeeded") {
+        if (Number(verified.amount) !== Number(payment.amount_minor) ||
+            String(verified.currency).toUpperCase() !== String(payment.currency).trim().toUpperCase()) {
+          throw new Error("Paystack transaction amount or currency did not match the pending checkout.");
+        }
+        const sub = data.subscription ?? verified.subscription ?? {};
+        const customer = data.customer ?? verified.customer ?? {};
+        const nextDate = sub.next_payment_date ?? null;
+        await activatePayment(payment, {
+          transactionId: String(verified.id ?? data.id ?? ""),
+          subscriptionId: sub.subscription_code ?? data.subscription_code ?? null,
+          customerId: customer.customer_code ?? null,
+          providerToken: sub.email_token ?? null,
+          periodStart: new Date().toISOString(),
+          periodEnd: nextDate ? new Date(nextDate).toISOString() : addMonth().toISOString(),
+        });
+      }
+      return;
     }
-    const sub = data.subscription ?? verified.subscription ?? {};
-    const customer = data.customer ?? verified.customer ?? {};
-    const nextDate = sub.next_payment_date ?? null;
-    await activatePayment(payment, {
-      transactionId: String(verified.id ?? data.id ?? ""),
-      subscriptionId: sub.subscription_code ?? data.subscription_code ?? null,
-      customerId: customer.customer_code ?? null,
-      providerToken: sub.email_token ?? null,
-      periodStart: new Date().toISOString(),
-      periodEnd: nextDate ? new Date(nextDate).toISOString() : addMonth().toISOString(),
-    });
+
+    // Subsequent Paystack billing cycles use a new transaction reference.
+    const subscriptionCode = data.subscription?.subscription_code ?? data.subscription_code ?? null;
+    const customerCode = data.customer?.customer_code ?? null;
+    let providerSub: any = null;
+    if (subscriptionCode) {
+      const { data: found } = await supabase.from("billing_provider_subscriptions").select("*")
+        .eq("provider", "paystack").eq("external_subscription_id", subscriptionCode).maybeSingle();
+      providerSub = found;
+    }
+    if (!providerSub && customerCode) {
+      const { data: found } = await supabase.from("billing_provider_subscriptions").select("*")
+        .eq("provider", "paystack").eq("external_customer_id", customerCode).maybeSingle();
+      providerSub = found;
+    }
+    if (!providerSub) return;
+    const currency = String(verified.currency).toUpperCase();
+    const { data: price } = await supabase.from("subscription_provider_prices").select("id,amount_minor")
+      .eq("provider", "paystack").eq("plan_id", providerSub.plan_id).eq("currency", currency).maybeSingle();
+    if (!price || Number(price.amount_minor) !== Number(verified.amount)) {
+      throw new Error("Recurring Paystack charge did not match the seller's active plan price.");
+    }
+    const periodStart = new Date().toISOString();
+    const nextDate = data.subscription?.next_payment_date ?? null;
+    const periodEnd = nextDate ? new Date(nextDate).toISOString() : addMonth().toISOString();
+    await supabase.from("billing_provider_subscriptions").update({
+      status: "active", current_period_start: periodStart, current_period_end: periodEnd,
+      grace_period_end: null, cancel_at_period_end: false,
+    }).eq("id", providerSub.id);
+    await supabase.from("seller_subscriptions").update({
+      status: "active", current_period_start: periodStart, current_period_end: periodEnd,
+      cancel_at_period_end: false,
+    }).eq("owner_id", providerSub.owner_id);
+    await supabase.from("billing_payments").upsert({
+      owner_id: providerSub.owner_id, plan_id: providerSub.plan_id, provider_price_id: price.id,
+      provider: "paystack", currency, amount_minor: Number(verified.amount), status: "succeeded",
+      reference, provider_transaction_id: String(verified.id ?? data.id ?? ""),
+      provider_subscription_id: providerSub.external_subscription_id, paid_at: new Date().toISOString(),
+      period_start: periodStart, period_end: periodEnd,
+    }, { onConflict: "provider,reference", ignoreDuplicates: true });
     return;
   }
-  if (["subscription.create", "invoice.payment_success", "invoice.payment_failed", "subscription.disable", "subscription.not_renew"].includes(event.event)) {
+  if (event.event === "invoice.update") {
+    const invoice = data;
+    const subscriptionCode = invoice.subscription?.subscription_code ?? invoice.subscription_code;
+    if (subscriptionCode) {
+      const { data: providerSub } = await supabase.from("billing_provider_subscriptions").select("*")
+        .eq("provider", "paystack").eq("external_subscription_id", subscriptionCode).maybeSingle();
+      if (providerSub) {
+        const paid = invoice.paid === true || invoice.paid === 1 || invoice.status === "success";
+        const failed = invoice.status === "attention" || invoice.status === "failed" || invoice.paid === false || invoice.paid === 0;
+        if (paid || failed) {
+          const periodStart = invoice.period_start ? new Date(invoice.period_start).toISOString() : providerSub.current_period_start;
+          const periodEnd = invoice.period_end ? new Date(invoice.period_end).toISOString() : providerSub.current_period_end;
+          const graceEnd = failed ? new Date(Date.now() + 5 * 86400000).toISOString() : null;
+          await supabase.from("billing_provider_subscriptions").update({
+            status: failed ? "past_due" : "active", current_period_start: periodStart,
+            current_period_end: periodEnd, grace_period_end: graceEnd,
+          }).eq("id", providerSub.id);
+          await supabase.from("seller_subscriptions").update({
+            status: failed ? "past_due" : "active", current_period_start: periodStart,
+            current_period_end: periodEnd,
+          }).eq("owner_id", providerSub.owner_id);
+        }
+      }
+    }
+    return;
+  }
+  if (["subscription.create", "invoice.payment_failed", "subscription.disable", "subscription.not_renew"].includes(event.event)) {
     await updatePaystackSubscription(event);
   }
 }
