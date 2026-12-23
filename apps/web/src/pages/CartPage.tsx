@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import AuthDialog from '../components/AuthDialog';
 import { supabase } from '../lib/supabase';
-import { CART_STORAGE_KEY, CHECKOUT_STORAGE_KEY, getCheckoutId, readCart, resetCheckoutId, writeCart, type CartLine } from '../lib/cart';
+import { CART_STORAGE_KEY, getCheckoutId, readCart, resetCheckoutId, writeCart, type CartLine } from '../lib/cart';
 
 type CartProduct = {
   id: string;
@@ -173,7 +173,7 @@ export default function CartPage() {
               <div className="mt-5 border-t border-black/[.06] pt-4"><div className="flex items-center justify-between"><span className="text-xs text-[#777]">Order total (before any delivery charge)</span><strong className="text-xl font-black">{formatMoney(total, currency)}</strong></div><p className="mt-2 text-[10px] leading-5 text-[#999]">The seller may contact you about delivery arrangements. Any additional delivery charge must be agreed directly with the seller before payment.</p></div>
               {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{error}</p>}
               {notice && <p role="status" className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{notice}</p>}
-              <button disabled={busy || !userId || hasUnavailable || !lines.length} type="submit" className="mt-5 w-full rounded-full bg-[#D71920] px-5 py-4 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Creating your orders…' : !userId ? 'Sign in to place order' : 'Place order'}</button>
+              <button disabled={busy || hasUnavailable || !lines.length} type="submit" className="mt-5 w-full rounded-full bg-[#D71920] px-5 py-4 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Creating your orders…' : !userId ? 'Sign in to place order' : 'Place order'}</button>
               {!userId && <p className="mt-3 text-center text-[10px] text-[#888]">A Mercova account is required to place and track orders.</p>}
             </form>
           </div>
