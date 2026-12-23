@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import AuthDialog from './components/AuthDialog';
+import { supabase } from './lib/supabase';
 
 const slides = [
   {
@@ -54,10 +55,45 @@ export default function App() {
   const [active, setActive] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   useEffect(() => {
     const timer = window.setInterval(() => setActive((current) => (current + 1) % slides.length), 6500);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => {
+    let alive = true;
+    const syncSession = async (user: { id: string; email?: string } | null) => {
+      if (!alive) return;
+      setAccountEmail(user?.email ?? null);
+      if (!user) {
+        setIsAdmin(false);
+        return;
+      }
+      const { data } = await supabase
+        .from('user_roles')
+        .select('role')
+        .eq('user_id', user.id)
+        .eq('role', 'admin')
+        .eq('status', 'active')
+        .maybeSingle();
+      if (alive) setIsAdmin(Boolean(data));
+    };
+    supabase.auth.getSession().then(({ data }) => syncSession(data.session?.user ?? null));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      void syncSession(session?.user ?? null);
+    });
+    return () => {
+      alive = false;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  async function signOut() {
+    await supabase.auth.signOut();
+    setAccountMenuOpen(false);
+  }
   const slide = slides[active];
 
   return (
@@ -69,10 +105,28 @@ export default function App() {
           <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#555] lg:flex">
             <a className="nav-link" href="#shop">Shop</a><a className="nav-link" href="#categories">Categories</a><a className="nav-link" href="#sellers">For sellers</a><a className="nav-link" href="#about">Our story</a>
           </nav>
-          <div className="hidden items-center gap-3 lg:flex"><button type="button" onClick={() => setAuthOpen(true)} className="px-4 py-3 text-[13px] font-bold transition hover:text-[#D71920]">Sign in</button><button type="button" onClick={() => setAuthOpen(true)} className="rounded-full bg-[#D71920] px-6 py-3 text-[13px] font-bold text-white shadow-lg shadow-red-700/15 transition hover:-translate-y-0.5 hover:bg-[#b9141b]">Create account</button></div>
+          <div className="hidden items-center gap-3 lg:flex">
+            {accountEmail ? (
+              <div className="relative">
+                <button type="button" onClick={() => setAccountMenuOpen(!accountMenuOpen)} className="flex items-center gap-2 rounded-full border border-black/10 px-4 py-2.5 text-left text-[12px] font-bold hover:border-[#D71920]">
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#D71920] text-[11px] text-white">{accountEmail.slice(0,1).toUpperCase()}</span>
+                  <span className="max-w-[170px] truncate">{accountEmail}</span>
+                  <span className="text-[#D71920]">⌄</span>
+                </button>
+                {accountMenuOpen && <div className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-black/10 bg-white p-2 shadow-xl">
+                  <p className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in</p>
+                  <p className="truncate px-3 pb-3 text-xs font-semibold">{accountEmail}</p>
+                  {isAdmin && <div className="mb-1 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-[#D71920]">Mercova platform administrator</div>}
+                  <button type="button" onClick={signOut} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-bold text-[#555] hover:bg-[#f5f5f5]">Sign out</button>
+                </div>}
+              </div>
+            ) : (
+              <><button type="button" onClick={() => setAuthOpen(true)} className="px-4 py-3 text-[13px] font-bold transition hover:text-[#D71920]">Sign in</button><button type="button" onClick={() => setAuthOpen(true)} className="rounded-full bg-[#D71920] px-6 py-3 text-[13px] font-bold text-white shadow-lg shadow-red-700/15 transition hover:-translate-y-0.5 hover:bg-[#b9141b]">Create account</button></>
+            )}
+          </div>
           <button onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle navigation" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 lg:hidden"><span className="text-xl">{menuOpen ? '×' : '☰'}</span></button>
         </div>
-        {menuOpen && <nav className="grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-lg px-3 py-3" href="#shop" onClick={() => setMenuOpen(false)}>Shop</a><a className="rounded-lg px-3 py-3" href="#categories" onClick={() => setMenuOpen(false)}>Categories</a><a className="rounded-lg px-3 py-3" href="#sellers" onClick={() => setMenuOpen(false)}>For sellers</a><button type="button" className="rounded-lg px-3 py-3 text-left" onClick={() => { setMenuOpen(false); setAuthOpen(true); }}>Sign in / Create account</button></nav>}
+        {menuOpen && <nav className="grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-lg px-3 py-3" href="#shop" onClick={() => setMenuOpen(false)}>Shop</a><a className="rounded-lg px-3 py-3" href="#categories" onClick={() => setMenuOpen(false)}>Categories</a><a className="rounded-lg px-3 py-3" href="#sellers" onClick={() => setMenuOpen(false)}>For sellers</a>{accountEmail ? <><div className="px-3 py-3"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in as</p><p className="mt-1 break-all text-xs font-bold">{accountEmail}</p>{isAdmin && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Platform administrator</p>}</div><button type="button" className="rounded-lg px-3 py-3 text-left font-bold" onClick={signOut}>Sign out</button></> : <button type="button" className="rounded-lg px-3 py-3 text-left" onClick={() => { setMenuOpen(false); setAuthOpen(true); }}>Sign in / Create account</button>}</nav>}
       </header>
 
       <main>
