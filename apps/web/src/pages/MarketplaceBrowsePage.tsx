@@ -52,6 +52,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
 
   useEffect(() => {
     if (!categoryResolved) return;
+    if (mode === 'explore') { setLoading(false); setProducts([]); return; }
     if (mode === 'category' && !category) { setLoading(false); setProducts([]); return; }
     let active = true;
     setLoading(true);
@@ -145,6 +146,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
           {loading && categories.length === 0 ? <p className="mt-6 text-sm text-[#888]">Loading categories…</p> : <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">{categories.map((item) => <a key={item.id} href={'/category/' + item.slug} className="group overflow-hidden rounded-2xl border border-black/[.05] bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-lg"><div className="aspect-[1.25] overflow-hidden bg-[#eee]"><img src={item.image_url || categoryFallback} alt="" loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-105" /></div><div className="p-4"><h3 className="text-sm font-extrabold">{item.name}</h3><p className="mt-1 text-[10px] text-[#999]">Browse collection ↗</p></div></a>)}</div>}
         </section>}
 
+        {mode === 'category' && categoryResolved && !category && <div className="mt-10 rounded-2xl border border-dashed border-black/15 bg-white p-10 text-center"><h2 className="text-lg font-black">Category not found</h2><p className="mt-2 text-xs text-[#888]">This collection may have been moved or is no longer available.</p><a href="/explore" className="mt-4 inline-flex rounded-full bg-[#D71920] px-5 py-2.5 text-xs font-bold text-white">Browse all categories</a></div>}
         {mode !== 'explore' && <section className="mt-10">
           <div className="flex items-end justify-between gap-3"><div><p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">{mode === 'category' ? 'AVAILABLE IN THIS CATEGORY' : 'PUBLISHED LISTINGS'}</p><h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">{mode === 'category' ? 'Products in ' + (category?.name ?? 'this category') : 'Browse the marketplace'}</h2><p className="mt-2 text-xs text-[#888]">{total.toLocaleString()} published {total === 1 ? 'product' : 'products'}</p></div><a href="/explore" className="text-xs font-bold text-[#D71920]">All categories ↗</a></div>
           {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-xs text-red-700">{error}</p>}
