@@ -36,6 +36,7 @@ type MarketplaceOrder = {
   dispute_reason: string | null;
   cancellation_reason: string | null;
   created_at: string;
+  payment_expires_at: string;
   order_items: OrderItem[];
   order_events: OrderEvent[];
   seller_reviews: { id: string } | null;
@@ -263,6 +264,7 @@ export default function CustomerOrders() {
                   {order.tracking_carrier && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-xs"><p className="font-extrabold text-blue-900">Shipment tracking</p><p className="mt-1 text-blue-800">{order.tracking_carrier} · {order.tracking_number}</p>{order.tracking_url && <a className="mt-2 inline-block font-bold text-blue-900 underline" href={order.tracking_url} target="_blank" rel="noreferrer">Open tracking page ↗</a>}</div>}
                   {canReport && <form onSubmit={(event) => void reportPayment(event, order)} className="mt-5 rounded-2xl border border-black/[.06] p-4">
                     <p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">PAY THE SELLER DIRECTLY</p><p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-[#555]">{order.payment_instructions_snapshot}</p>
+                    <p className="mt-2 text-[10px] font-bold text-[#95621b]">Payment window closes: {new Date(order.payment_expires_at).toLocaleString()}</p>
                     {order.payment_contact_snapshot && <p className="mt-2 text-xs font-bold">Seller payment contact: {order.payment_contact_snapshot}</p>}
                     <label className="mt-4 block text-xs font-bold">Payment method<select value={paymentMethods[order.id] ?? order.payment_methods_snapshot[0]} onChange={(event) => setPaymentMethods((current) => ({ ...current, [order.id]: event.target.value }))} className="mt-2 w-full max-w-sm rounded-xl border border-black/10 bg-white px-3 py-3 text-sm">{order.payment_methods_snapshot.map((method) => <option key={method} value={method}>{methodLabels[method] ?? method}</option>)}</select></label>
                     {(paymentMethods[order.id] ?? order.payment_methods_snapshot[0]) === 'bank_transfer' && <label className="mt-3 block text-xs font-bold">Bank transfer reference<input required minLength={3} maxLength={120} value={paymentReferences[order.id] ?? ''} onChange={(event) => setPaymentReferences((current) => ({ ...current, [order.id]: event.target.value }))} className="mt-2 w-full max-w-sm rounded-xl border border-black/10 px-3 py-3 text-sm" placeholder="Enter the bank transfer narration/reference" /></label>}
