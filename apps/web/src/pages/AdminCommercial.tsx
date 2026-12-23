@@ -114,7 +114,7 @@ export default function AdminCommercial() {
       reviewed_at: new Date().toISOString(),
     }).eq('id', request.id).eq('status', 'pending');
     if (reviewError) setError(reviewError.message);
-    else { setNotice(request.profile?.full_name || 'Seller' + ' has been moved to the ' + plan.name + ' plan.'); await load(); }
+    else { setNotice((request.profile?.full_name || 'Seller') + ' has been moved to the ' + plan.name + ' plan.'); await load(); }
     setBusyId('');
   }
 
