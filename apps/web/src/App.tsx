@@ -1,185 +1,191 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AuthDialog from './components/AuthDialog';
 import { supabase } from './lib/supabase';
 import AdminDashboard from './pages/AdminDashboard';
 
+type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left' | 'right' | 'home' | 'grid' | 'bookmark' | 'sparkle';
+
 const slides = [
-  {
-    eyebrow: 'THE EVERYDAY EDIT',
-    title: 'Find more of what\nyou love.',
-    accent: 'Shop smarter. Live better.',
-    copy: 'Discover useful finds, standout essentials and independent brands — all in one place.',
-    image: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1500&q=85',
-    action: 'Explore the collection',
-  },
-  {
-    eyebrow: 'A BETTER WAY TO SHOP',
-    title: 'Good things.\nGreat discoveries.',
-    accent: 'Your next favourite is here.',
-    copy: 'From everyday essentials to thoughtful upgrades, find products worth bringing home.',
-    image: 'https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1500&q=85',
-    action: 'Discover what’s new',
-  },
-  {
-    eyebrow: 'MADE FOR MORE',
-    title: 'Shop local.\nThink bigger.',
-    accent: 'Meet the people behind the products.',
-    copy: 'Explore a growing marketplace connecting customers, independent sellers and suppliers.',
-    image: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1500&q=85',
-    action: 'Meet our sellers',
-  },
+  { eyebrow: 'THE EVERYDAY EDIT', title: 'Find more of what you love.', accent: 'Little discoveries. Big delight.', copy: 'Fresh finds, standout essentials and independent brands — all in one place.', image: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1800&q=90', mobile: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=1100&q=90', action: 'Explore the collection' },
+  { eyebrow: 'A BETTER WAY TO SHOP', title: 'Good things. Great discoveries.', accent: 'Your next favourite is waiting.', copy: 'From everyday essentials to thoughtful upgrades, find something worth bringing home.', image: 'https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1800&q=90', mobile: 'https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1100&q=90', action: 'See what is new' },
+  { eyebrow: 'MADE FOR MORE', title: 'Shop local. Think bigger.', accent: 'Meet the people behind the products.', copy: 'Discover a growing marketplace connecting customers, independent sellers and suppliers.', image: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1800&q=90', mobile: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1100&q=90', action: 'Discover Mercova' },
 ];
 
 const categories = [
-  { name: 'Home & Living', detail: 'Make your space feel like you.', image: 'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=900&q=85', count: 'Explore the edit' },
-  { name: 'Fashion & Style', detail: 'Everyday pieces, elevated.', image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=900&q=85', count: 'Explore the edit' },
-  { name: 'Tech & Gadgets', detail: 'Clever tools for modern life.', image: 'https://images.unsplash.com/photo-1498049794561-7780e7231661?auto=format&fit=crop&w=900&q=85', count: 'Explore the edit' },
-  { name: 'Beauty & Wellness', detail: 'Little things that make a difference.', image: 'https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=900&q=85', count: 'Explore the edit' },
+  { name: 'Fashion', image: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=700&q=85', icon: '✳' },
+  { name: 'Home & Living', image: 'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=700&q=85', icon: '⌂' },
+  { name: 'Tech', image: 'https://images.unsplash.com/photo-1498049794561-7780e7231661?auto=format&fit=crop&w=700&q=85', icon: '⌁' },
+  { name: 'Beauty', image: 'https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=700&q=85', icon: '✧' },
+  { name: 'Accessories', image: 'https://images.unsplash.com/photo-1590874103328-eac38a683ce7?auto=format&fit=crop&w=700&q=85', icon: '◇' },
 ];
 
 const products = [
-  { name: 'Minimal Everyday Tote', category: 'Fashion & Style', price: '₦18,500', rating: '4.9', reviews: 28, image: 'https://images.unsplash.com/photo-1590874103328-eac38a683ce7?auto=format&fit=crop&w=800&q=85', tag: 'BESTSELLER' },
+  { name: 'Minimal Everyday Tote', category: 'Fashion', price: '₦18,500', rating: '4.9', reviews: 28, image: 'https://images.unsplash.com/photo-1590874103328-eac38a683ce7?auto=format&fit=crop&w=800&q=85', tag: 'BESTSELLER' },
   { name: 'Ceramic Table Set', category: 'Home & Living', price: '₦32,000', rating: '4.8', reviews: 16, image: 'https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=800&q=85', tag: 'JUST IN' },
-  { name: 'Wireless Audio Headset', category: 'Tech & Gadgets', price: '₦45,000', rating: '4.9', reviews: 42, image: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=800&q=85', tag: 'POPULAR' },
-  { name: 'Daily Care Essentials', category: 'Beauty & Wellness', price: '₦14,900', rating: '4.7', reviews: 12, image: 'https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=800&q=85', tag: 'EDITOR’S PICK' },
+  { name: 'Wireless Audio Headset', category: 'Tech', price: '₦45,000', rating: '4.9', reviews: 42, image: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=800&q=85', tag: 'POPULAR' },
+  { name: 'Daily Care Essentials', category: 'Beauty', price: '₦14,900', rating: '4.7', reviews: 12, image: 'https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=800&q=85', tag: 'EDITOR’S PICK' },
+  { name: 'The Weekend Carryall', category: 'Accessories', price: '₦26,000', rating: '4.8', reviews: 19, image: 'https://images.unsplash.com/photo-1548036328-c9fa89d128fa?auto=format&fit=crop&w=800&q=85', tag: 'TRENDING' },
 ];
 
-function Arrow({ left = false }: { left?: boolean }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none"><path d={left ? 'M19 12H5m7 7-7-7 7-7' : 'M5 12h14m-7-7 7 7-7 7'} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: string }) {
+  const common = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  const paths: Record<IconName, ReactNode> = {
+    search: <><circle cx="10.8" cy="10.8" r="6.3" /><path d="m16 16 4.2 4.2" /></>,
+    user: <><circle cx="12" cy="8" r="3.3" /><path d="M5.2 20a6.8 6.8 0 0 1 13.6 0" /></>,
+    menu: <><path d="M4 7h16M4 12h16M4 17h16" /></>,
+    close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+    heart: <path d="M20.5 8.8c0 5-8.5 10-8.5 10s-8.5-5-8.5-10A4.5 4.5 0 0 1 12 6.4a4.5 4.5 0 0 1 8.5 2.4Z" />,
+    arrow: <><path d="M4 12h15M13 5l7 7-7 7" /></>,
+    left: <path d="m15 18-6-6 6-6" />,
+    right: <path d="m9 18 6-6-6-6" />,
+    home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1Z" /></>,
+    grid: <><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></>,
+    bookmark: <path d="M6 4.8A1.8 1.8 0 0 1 7.8 3h8.4A1.8 1.8 0 0 1 18 4.8V21l-6-4-6 4Z" />,
+    sparkle: <><path d="m12 3 1.4 5.6L19 10l-5.6 1.4L12 17l-1.4-5.6L5 10l5.6-1.4Z" /><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7Z" /></>,
+  };
+  return <svg viewBox="0 0 24 24" aria-hidden="true" className={className} {...common}>{paths[name]}</svg>;
 }
 
-function Brand() {
-  return <a href="#" aria-label="Mercova home" className="inline-flex items-center gap-2.5"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#D71920] text-white shadow-lg shadow-red-900/15"><svg viewBox="0 0 24 24" className="h-6 w-6" fill="none"><path d="M4 18V6l8 7 8-7v12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></span><span className="text-[25px] font-black tracking-[-0.075em] text-[#181818]">mercova<span className="text-[#D71920]">.</span></span></a>;
+function Brand({ light = false }: { light?: boolean }) {
+  return <a href="#top" aria-label="Mercova home" className="inline-flex items-center gap-2.5"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#D71920] text-white shadow-lg shadow-red-900/15"><svg viewBox="0 0 24 24" className="h-6 w-6" fill="none"><path d="M4 18V6l8 7 8-7v12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg></span><span className={'text-[25px] font-black tracking-[-0.075em] ' + (light ? 'text-white' : 'text-[#181818]')}>mercova<span className="text-[#D71920]">.</span></span></a>;
 }
 
 export default function App() {
-  const [active, setActive] = useState(0);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeSlide, setActiveSlide] = useState(0);
   const [authOpen, setAuthOpen] = useState(false);
   const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [saved, setSaved] = useState<string[]>([]);
+  const [showSaved, setShowSaved] = useState(false);
+  const productRail = useRef<HTMLDivElement>(null);
+  const isAdminRoute = window.location.pathname.replace(/\/+$/, '') === '/admin';
+
   useEffect(() => {
-    const timer = window.setInterval(() => setActive((current) => (current + 1) % slides.length), 6500);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setInterval(() => setActiveSlide((current) => (current + 1) % slides.length), 6200);
     return () => window.clearInterval(timer);
   }, []);
+
   useEffect(() => {
     let alive = true;
-    const syncSession = async (user: { id: string; email?: string } | null) => {
+    const syncSession = async (user: { id: string; email?: string | null } | null) => {
       if (!alive) return;
       setAccountEmail(user?.email ?? null);
-      if (!user) {
-        setIsAdmin(false);
-        return;
-      }
-      const { data } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', user.id)
-        .eq('role', 'admin')
-        .eq('status', 'active')
-        .maybeSingle();
+      if (!user) { setIsAdmin(false); return; }
+      const { data } = await supabase.from('user_roles').select('role').eq('user_id', user.id).eq('role', 'admin').eq('status', 'active').maybeSingle();
       if (alive) setIsAdmin(Boolean(data));
     };
-    supabase.auth.getSession().then(({ data }) => syncSession(data.session?.user ?? null));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      void syncSession(session?.user ?? null);
-    });
-    return () => {
-      alive = false;
-      listener.subscription.unsubscribe();
-    };
+    void supabase.auth.getSession().then(({ data }) => syncSession(data.session?.user ?? null));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => { void syncSession(session?.user ?? null); });
+    return () => { alive = false; listener.subscription.unsubscribe(); };
   }, []);
 
-  async function signOut() {
-    await supabase.auth.signOut();
-    setAccountMenuOpen(false);
-  }
-  if (window.location.pathname.replace(/\/+$/, '') === '/admin') return <AdminDashboard />;
-  const slide = slides[active];
+  useEffect(() => {
+    const nodes = document.querySelectorAll<HTMLElement>('.reveal-on-scroll');
+    if (!('IntersectionObserver' in window)) { nodes.forEach((node) => node.classList.add('is-visible')); return; }
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); }
+      });
+    }, { threshold: 0.12, rootMargin: '0px 0px -30px 0px' });
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, []);
+
+  const visibleProducts = useMemo(() => products.filter((product) => {
+    const categoryMatches = selectedCategory === 'All' || product.category === selectedCategory;
+    const savedMatches = !showSaved || saved.includes(product.name);
+    const queryMatches = (product.name + ' ' + product.category).toLowerCase().includes(search.trim().toLowerCase());
+    return categoryMatches && savedMatches && queryMatches;
+  }), [selectedCategory, showSaved, saved, search]);
+
+  async function signOut() { await supabase.auth.signOut(); setAccountMenuOpen(false); setMobileMenuOpen(false); }
+  function openAccount() { if (accountEmail) setAccountMenuOpen((open) => !open); else setAuthOpen(true); }
+  function toggleSaved(name: string) { setSaved((current) => current.includes(name) ? current.filter((item) => item !== name) : [...current, name]); }
+  function scrollProducts(direction: 'left' | 'right') { productRail.current?.scrollBy({ left: direction === 'left' ? -310 : 310, behavior: 'smooth' }); }
+
+  if (isAdminRoute) return <AdminDashboard />;
+  const slide = slides[activeSlide];
 
   return (
-    <div className="min-h-screen overflow-hidden bg-white text-[#181818]">
-      <div className="bg-[#181818] px-4 py-2 text-center text-[10px] font-semibold tracking-[0.18em] text-white sm:text-xs">WELCOME TO MERCOVA — DISCOVER MORE, EVERY DAY <span className="mx-2 text-[#ff777b]">✦</span> SHOP THE NEW COLLECTION</div>
-      <header className="relative z-30 border-b border-black/[0.06] bg-white">
-        <div className="mx-auto flex max-w-[1400px] items-center justify-between px-5 py-4 lg:px-10">
+    <div id="top" className="min-h-screen overflow-hidden bg-white pb-20 text-[#181818] lg:pb-0">
+      <div className="hidden bg-[#181818] px-4 py-2 text-center text-[10px] font-bold tracking-[0.17em] text-white sm:block">WELCOME TO MERCOVA — DISCOVER MORE, EVERY DAY <span className="mx-2 text-[#ff777b]">✦</span> SHOP THE NEW COLLECTION</div>
+      <header className="sticky top-0 z-40 border-b border-black/[0.06] bg-white/95 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between px-4 py-3 sm:px-7 lg:px-10 lg:py-4">
           <Brand />
-          <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#555] lg:flex">
-            <a className="nav-link" href="#shop">Shop</a><a className="nav-link" href="#categories">Categories</a><a className="nav-link" href="#sellers">For sellers</a><a className="nav-link" href="#about">Our story</a>
-          </nav>
+          <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#555] lg:flex"><a className="nav-link" href="#shop">Shop</a><a className="nav-link" href="#categories">Categories</a><a className="nav-link" href="#sellers">For sellers</a><a className="nav-link" href="#about">Our story</a></nav>
           <div className="hidden items-center gap-3 lg:flex">
-            {accountEmail ? (
-              <div className="relative">
-                <button type="button" onClick={() => setAccountMenuOpen(!accountMenuOpen)} className="flex items-center gap-2 rounded-full border border-black/10 px-4 py-2.5 text-left text-[12px] font-bold hover:border-[#D71920]">
-                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#D71920] text-[11px] text-white">{accountEmail.slice(0,1).toUpperCase()}</span>
-                  <span className="max-w-[170px] truncate">{accountEmail}</span>
-                  <span className="text-[#D71920]">⌄</span>
-                </button>
-                {accountMenuOpen && <div className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-black/10 bg-white p-2 shadow-xl">
-                  <p className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in</p>
-                  <p className="truncate px-3 pb-3 text-xs font-semibold">{accountEmail}</p>
-                  {isAdmin && <><div className="mb-1 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-[#D71920]">Mercova platform administrator</div><a href="/admin" className="block rounded-lg px-3 py-2.5 text-xs font-bold text-[#D71920] hover:bg-red-50">Open admin dashboard →</a></>}
-                  <button type="button" onClick={signOut} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-bold text-[#555] hover:bg-[#f5f5f5]">Sign out</button>
-                </div>}
-              </div>
-            ) : (
-              <><button type="button" onClick={() => setAuthOpen(true)} className="px-4 py-3 text-[13px] font-bold transition hover:text-[#D71920]">Sign in</button><button type="button" onClick={() => setAuthOpen(true)} className="rounded-full bg-[#D71920] px-6 py-3 text-[13px] font-bold text-white shadow-lg shadow-red-700/15 transition hover:-translate-y-0.5 hover:bg-[#b9141b]">Create account</button></>
-            )}
+            <a href="#shop" aria-label="Search products" className="grid h-11 w-11 place-items-center rounded-full border border-black/10 transition hover:border-[#D71920] hover:text-[#D71920]"><Icon name="search" /></a>
+            {accountEmail ? <div className="relative">
+              <button type="button" onClick={openAccount} className="flex items-center gap-2 rounded-full border border-black/10 px-4 py-2.5 text-left text-[12px] font-bold hover:border-[#D71920]"><span className="grid h-7 w-7 place-items-center rounded-full bg-[#D71920] text-[11px] text-white">{accountEmail.slice(0, 1).toUpperCase()}</span><span className="max-w-[170px] truncate">{accountEmail}</span><span className="text-[#D71920]">⌄</span></button>
+              {accountMenuOpen && <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border border-black/10 bg-white p-2 shadow-xl"><p className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in</p><p className="truncate px-3 pb-3 text-xs font-semibold">{accountEmail}</p>{isAdmin && <><div className="mb-1 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-[#D71920]">Mercova platform administrator</div><a href="/admin" className="block rounded-lg px-3 py-2.5 text-xs font-bold text-[#D71920] hover:bg-red-50">Open admin dashboard →</a></>}<button type="button" onClick={signOut} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-bold text-[#555] hover:bg-[#f5f5f5]">Sign out</button></div>}
+            </div> : <><button type="button" onClick={() => setAuthOpen(true)} className="px-4 py-3 text-[13px] font-bold transition hover:text-[#D71920]">Sign in</button><button type="button" onClick={() => setAuthOpen(true)} className="rounded-full bg-[#D71920] px-6 py-3 text-[13px] font-bold text-white shadow-lg shadow-red-700/15 transition hover:-translate-y-0.5 hover:bg-[#b9141b]">Create account</button></>}
           </div>
-          <button onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle navigation" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 lg:hidden"><span className="text-xl">{menuOpen ? '×' : '☰'}</span></button>
+          <div className="flex items-center gap-2 lg:hidden"><button type="button" onClick={openAccount} aria-label={accountEmail ? 'Account menu' : 'Sign in'} className="grid h-10 w-10 place-items-center rounded-full bg-[#f6f6f6] text-[#333]"><Icon name="user" /></button><button type="button" onClick={() => setMobileMenuOpen((open) => !open)} aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'} className="grid h-10 w-10 place-items-center rounded-full bg-[#f6f6f6]"><Icon name={mobileMenuOpen ? 'close' : 'menu'} /></button></div>
         </div>
-        {menuOpen && <nav className="grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-lg px-3 py-3" href="#shop" onClick={() => setMenuOpen(false)}>Shop</a><a className="rounded-lg px-3 py-3" href="#categories" onClick={() => setMenuOpen(false)}>Categories</a><a className="rounded-lg px-3 py-3" href="#sellers" onClick={() => setMenuOpen(false)}>For sellers</a>{accountEmail ? <><div className="px-3 py-3"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in as</p><p className="mt-1 break-all text-xs font-bold">{accountEmail}</p>{isAdmin && <><p className="mt-1 text-[10px] font-bold text-[#D71920]">Platform administrator</p><a href="/admin" className="mt-2 block rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-[#D71920]">Open admin dashboard →</a></>}</div><button type="button" className="rounded-lg px-3 py-3 text-left font-bold" onClick={signOut}>Sign out</button></> : <button type="button" className="rounded-lg px-3 py-3 text-left" onClick={() => { setMenuOpen(false); setAuthOpen(true); }}>Sign in / Create account</button>}</nav>}
+        {mobileMenuOpen && <nav className="mobile-menu-panel grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-xl px-3 py-3" href="#shop" onClick={() => setMobileMenuOpen(false)}>Shop the edit</a><a className="rounded-xl px-3 py-3" href="#categories" onClick={() => setMobileMenuOpen(false)}>Explore categories</a><a className="rounded-xl px-3 py-3" href="#sellers" onClick={() => setMobileMenuOpen(false)}>Sell on Mercova</a><a className="rounded-xl px-3 py-3" href="#about" onClick={() => setMobileMenuOpen(false)}>Our story</a>{isAdmin && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/admin">Open admin dashboard →</a>}{accountEmail && <><p className="px-3 pt-2 text-xs text-[#888]">{accountEmail}</p><button type="button" onClick={signOut} className="rounded-xl px-3 py-3 text-left">Sign out</button></>}{!accountEmail && <button type="button" onClick={() => { setMobileMenuOpen(false); setAuthOpen(true); }} className="rounded-xl bg-[#D71920] px-3 py-3 text-left font-bold text-white">Sign in / Create account</button>}</nav>}
       </header>
 
       <main>
-        <section className="relative mx-auto max-w-[1600px] px-3 pt-3 sm:px-5">
-          <div className="hero-panel relative min-h-[590px] overflow-hidden rounded-[1.6rem] bg-[#211d1d] sm:min-h-[650px] lg:min-h-[700px]">
-            <div key={active} className="absolute inset-0 animate-hero-image"><img src={slide.image} alt="" className="h-full w-full object-cover opacity-65" /><div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/35 to-black/5" /></div>
-            <div className="relative z-10 flex min-h-[590px] flex-col justify-center px-7 py-16 text-white sm:min-h-[650px] sm:px-14 lg:min-h-[700px] lg:px-20">
-              <div key={active + '-copy'} className="max-w-3xl animate-rise">
-                <p className="mb-6 inline-flex items-center gap-3 text-[10px] font-bold tracking-[0.24em] text-white/80 sm:text-xs"><span className="h-px w-8 bg-[#ff7378]" />{slide.eyebrow}</p>
-                <h1 className="whitespace-pre-line text-[clamp(3.5rem,8.4vw,8.3rem)] font-semibold leading-[0.91] tracking-[-0.075em]">{slide.title}</h1>
-                <p className="mt-5 font-serif text-2xl italic text-[#ff9a9e] sm:text-3xl">{slide.accent}</p>
-                <p className="mt-5 max-w-xl text-sm leading-7 text-white/80 sm:text-base">{slide.copy}</p>
-                <a href={active === 2 ? '#sellers' : '#shop'} className="mt-8 inline-flex items-center gap-4 rounded-full bg-[#D71920] px-7 py-4 text-sm font-bold text-white transition hover:-translate-y-1 hover:bg-[#b9141b]"> {slide.action} <Arrow /></a>
-              </div>
-              <div className="absolute bottom-8 left-7 right-7 flex items-end justify-between sm:bottom-10 sm:left-14 sm:right-14 lg:left-20 lg:right-20">
-                <div className="flex items-center gap-2">{slides.map((item, index) => <button key={item.eyebrow} aria-label={'Show slide ' + (index + 1)} onClick={() => setActive(index)} className={'h-1 rounded-full transition-all duration-300 ' + (active === index ? 'w-12 bg-[#D71920]' : 'w-5 bg-white/50 hover:bg-white')} />)}</div>
-                <div className="flex gap-2"><button aria-label="Previous slide" onClick={() => setActive((active + slides.length - 1) % slides.length)} className="grid h-11 w-11 place-items-center rounded-full border border-white/40 text-white transition hover:bg-white hover:text-black"><Arrow left /></button><button aria-label="Next slide" onClick={() => setActive((active + 1) % slides.length)} className="grid h-11 w-11 place-items-center rounded-full border border-white/40 text-white transition hover:bg-white hover:text-black"><Arrow /></button></div>
-              </div>
+        <section className="mobile-only-hero relative mx-3 mt-3 overflow-hidden rounded-[1.8rem] bg-[#221d1d] lg:hidden">
+          <div key={'mobile-' + activeSlide} className="absolute inset-0 hero-image-enter"><img src={slide.mobile} alt="" className="h-full w-full object-cover" /><div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/10" /></div>
+          <div className="relative z-10 flex min-h-[540px] flex-col justify-between px-5 pb-6 pt-5 text-white sm:min-h-[620px] sm:px-8 sm:pb-8">
+            <div className="flex items-center justify-between"><span className="rounded-full border border-white/35 bg-black/20 px-3 py-2 text-[9px] font-extrabold tracking-[0.16em] backdrop-blur-md">DISCOVER THE MERCOVA EDIT</span><span className="text-[10px] font-bold tracking-widest text-white/80">{String(activeSlide + 1).padStart(2, '0')} / 03</span></div>
+            <div key={'mobile-copy-' + activeSlide} className="hero-copy-enter max-w-[520px]"><p className="mb-3 text-[9px] font-extrabold tracking-[0.24em] text-[#ffb0b3]">{slide.eyebrow}</p><h1 className="max-w-[540px] text-[clamp(3rem,13vw,5.7rem)] font-semibold leading-[0.91] tracking-[-0.075em]">{slide.title}</h1><p className="mt-4 max-w-sm font-serif text-xl italic text-[#ffb0b3] sm:text-2xl">{slide.accent}</p><p className="mt-3 max-w-sm text-xs leading-6 text-white/75 sm:text-sm">{slide.copy}</p><a href="#shop" className="mt-6 inline-flex items-center gap-3 rounded-full bg-[#D71920] px-5 py-3.5 text-xs font-extrabold text-white shadow-xl shadow-black/20 transition active:scale-[.97]">{slide.action}<Icon name="arrow" className="h-4 w-4" /></a></div>
+            <div className="flex items-center justify-between gap-4"><div className="flex flex-1 gap-1.5">{slides.map((item, index) => <button key={item.eyebrow} onClick={() => setActiveSlide(index)} aria-label={'Show hero slide ' + (index + 1)} className="hero-progress h-1.5 flex-1 overflow-hidden rounded-full bg-white/35"><span className={index === activeSlide ? 'active' : ''} /></button>)}</div><div className="flex gap-2"><button type="button" onClick={() => setActiveSlide((current) => (current + slides.length - 1) % slides.length)} aria-label="Previous slide" className="grid h-9 w-9 place-items-center rounded-full border border-white/50 bg-black/10 backdrop-blur"><Icon name="left" /></button><button type="button" onClick={() => setActiveSlide((current) => (current + 1) % slides.length)} aria-label="Next slide" className="grid h-9 w-9 place-items-center rounded-full border border-white/50 bg-black/10 backdrop-blur"><Icon name="right" /></button></div></div>
+          </div>
+        </section>
+
+        <section className="desktop-hero-wrap mx-auto hidden max-w-[1600px] px-5 pt-6 lg:block">
+          <div className="desktop-hero relative grid min-h-[650px] grid-cols-[1.02fr_.98fr] overflow-hidden rounded-[2rem] bg-[#171717]">
+            <div className="relative z-10 flex flex-col justify-center px-12 py-16 text-white xl:px-20"><p className="mb-6 inline-flex items-center gap-3 text-[10px] font-extrabold tracking-[0.24em] text-white/75"><span className="h-px w-8 bg-[#ff777b]" />{slide.eyebrow}</p><div key={'desktop-copy-' + activeSlide} className="hero-copy-enter"><h1 className="max-w-2xl text-[clamp(4rem,6.3vw,7.4rem)] font-semibold leading-[0.9] tracking-[-0.08em]">{slide.title}</h1><p className="mt-6 font-serif text-3xl italic text-[#ff969a]">{slide.accent}</p><p className="mt-5 max-w-lg text-sm leading-7 text-white/65">{slide.copy}</p><a href="#shop" className="mt-9 inline-flex items-center gap-4 rounded-full bg-[#D71920] px-7 py-4 text-sm font-bold text-white transition hover:-translate-y-1 hover:bg-[#b9141b]">{slide.action}<Icon name="arrow" /></a></div><div className="mt-14 flex items-center gap-5"><span className="text-[10px] font-extrabold tracking-[.2em] text-white/45">{String(activeSlide + 1).padStart(2, '0')} — 03</span><div className="flex gap-2">{slides.map((item, index) => <button key={item.eyebrow} onClick={() => setActiveSlide(index)} aria-label={'Show hero slide ' + (index + 1)} className={'h-1.5 rounded-full transition-all ' + (index === activeSlide ? 'w-12 bg-[#D71920]' : 'w-5 bg-white/35 hover:bg-white')} />)}</div><div className="ml-auto flex gap-2"><button onClick={() => setActiveSlide((current) => (current + slides.length - 1) % slides.length)} aria-label="Previous slide" className="grid h-11 w-11 place-items-center rounded-full border border-white/25 transition hover:bg-white hover:text-black"><Icon name="left" /></button><button onClick={() => setActiveSlide((current) => (current + 1) % slides.length)} aria-label="Next slide" className="grid h-11 w-11 place-items-center rounded-full border border-white/25 transition hover:bg-white hover:text-black"><Icon name="right" /></button></div></div></div>
+            <div className="relative min-h-full overflow-hidden"><div key={'desktop-image-' + activeSlide} className="absolute inset-0 hero-image-enter"><img src={slide.image} alt="" className="h-full w-full object-cover" /><div className="absolute inset-0 bg-gradient-to-r from-[#171717]/55 via-transparent to-black/5" /></div><div className="absolute bottom-8 right-8 rounded-2xl border border-white/25 bg-black/25 px-5 py-4 text-white backdrop-blur-xl"><p className="text-[9px] font-extrabold tracking-[.2em] text-white/60">THE MERCOVA PROMISE</p><p className="mt-1 text-lg font-semibold">Good finds. Good people.</p></div><div className="absolute right-8 top-8 rounded-full border border-white/30 bg-black/15 px-4 py-2 text-[9px] font-bold tracking-[.18em] text-white backdrop-blur">SHOP • SELL • SOURCE</div></div>
+          </div>
+        </section>
+
+        <section className="mx-auto max-w-[1440px] px-4 py-6 sm:px-7 sm:py-9 lg:px-10 lg:py-11">
+          <div className="mobile-search lg:hidden"><label className="flex items-center gap-3 rounded-2xl border border-black/[.07] bg-[#f7f7f7] px-4 py-3.5 shadow-sm focus-within:border-[#D71920] focus-within:bg-white"><Icon name="search" className="h-5 w-5 shrink-0 text-[#888]" /><input value={search} onChange={(event) => { setSearch(event.target.value); setShowSaved(false); }} onKeyDown={(event) => { if (event.key === 'Enter') document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }} placeholder="What are you looking for today?" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[#999]" aria-label="Search products" /><span className="text-[9px] font-bold text-[#D71920]">SEARCH</span></label></div>
+          <div className="trust-ribbon mt-5 grid grid-cols-3 gap-2 rounded-2xl bg-[#f7f7f7] px-3 py-4 sm:mt-0 sm:gap-6 sm:px-7"><div className="flex items-center gap-2.5"><span className="trust-icon">✦</span><div><p className="text-[10px] font-extrabold sm:text-xs">Curated finds</p><p className="hidden text-[10px] text-[#888] sm:block">Worth discovering</p></div></div><div className="flex items-center gap-2.5"><span className="trust-icon">↗</span><div><p className="text-[10px] font-extrabold sm:text-xs">Seller-first</p><p className="hidden text-[10px] text-[#888] sm:block">Built for small business</p></div></div><div className="flex items-center gap-2.5"><span className="trust-icon">♡</span><div><p className="text-[10px] font-extrabold sm:text-xs">Community-led</p><p className="hidden text-[10px] text-[#888] sm:block">Shop local, grow together</p></div></div></div>
+        </section>
+
+        <section id="categories" className="reveal-on-scroll mx-auto max-w-[1440px] px-4 pb-10 sm:px-7 sm:pb-16 lg:px-10 lg:pb-24">
+          <div className="flex items-end justify-between gap-3"><div><p className="text-[9px] font-extrabold tracking-[.22em] text-[#D71920]">EXPLORE THE POSSIBILITIES</p><h2 className="mt-2 text-[clamp(1.8rem,5vw,3.3rem)] font-semibold tracking-[-.065em]">Find your kind of <span className="font-serif italic text-[#D71920]">good.</span></h2><p className="mt-1 text-xs text-[#888] sm:text-sm">A little inspiration for whatever you need.</p></div><a href="#shop" className="hidden items-center gap-2 pb-1 text-xs font-bold text-[#D71920] sm:inline-flex">View the edit <Icon name="arrow" className="h-4 w-4" /></a></div>
+          <div className="category-rail mt-5 flex gap-3 overflow-x-auto pb-3 sm:mt-8 sm:gap-5">{categories.map((category, index) => <a key={category.name} href="#shop" onClick={() => { setSelectedCategory(category.name); setShowSaved(false); }} className="category-tile group relative min-w-[118px] flex-1 overflow-hidden rounded-2xl bg-[#eee] sm:min-w-0"><div className="category-photo relative aspect-[.82] overflow-hidden sm:aspect-[.92]"><img src={category.image} alt="" loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-110" /><div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/5" /><span className="absolute left-3 top-3 text-lg text-white sm:text-xl">{category.icon}</span><span className="absolute bottom-3 left-3 right-2 text-[11px] font-extrabold leading-tight text-white sm:bottom-4 sm:left-4 sm:text-base">{category.name}</span><span className="absolute bottom-3 right-3 hidden text-xs text-white/75 sm:block">0{index + 1}</span></div></a>)}</div>
+          <div className="mt-3 flex gap-2 overflow-x-auto pb-1">{['All', ...categories.map((category) => category.name)].map((category) => <button key={category} type="button" onClick={() => { setSelectedCategory(category); setShowSaved(false); }} className={'shrink-0 rounded-full border px-4 py-2 text-[10px] font-bold transition ' + (selectedCategory === category && !showSaved ? 'border-[#D71920] bg-[#D71920] text-white' : 'border-black/10 bg-white text-[#555] hover:border-[#D71920] hover:text-[#D71920]')}>{category}</button>)}</div>
+        </section>
+
+        <section id="shop" className="reveal-on-scroll bg-[#f8f8f8] py-10 sm:py-16 lg:py-24">
+          <div className="mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-10">
+            <div className="flex items-end justify-between gap-4"><div><p className="text-[9px] font-extrabold tracking-[.22em] text-[#D71920]">{showSaved ? 'YOUR PERSONAL EDIT' : 'THE MERCOVA SELECTION'}</p><h2 className="mt-2 text-[clamp(1.8rem,5vw,3.3rem)] font-semibold leading-none tracking-[-.065em]">{showSaved ? 'Your saved finds' : 'Worth a closer look'}<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888] sm:text-sm">{showSaved ? 'The pieces you have saved for later.' : 'A preview of the kinds of finds you will discover here.'}</p></div><div className="hidden gap-2 sm:flex"><button type="button" onClick={() => scrollProducts('left')} aria-label="Scroll products left" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 bg-white transition hover:border-[#D71920] hover:text-[#D71920]"><Icon name="left" /></button><button type="button" onClick={() => scrollProducts('right')} aria-label="Scroll products right" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 bg-white transition hover:border-[#D71920] hover:text-[#D71920]"><Icon name="right" /></button></div></div>
+            <div className="product-rail mt-6 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-4 sm:mt-9 sm:grid sm:grid-cols-3 sm:gap-5 sm:overflow-visible sm:pb-0 xl:grid-cols-5" ref={productRail}>
+              {visibleProducts.map((product) => <article key={product.name} className="product-card group w-[72vw] max-w-[290px] shrink-0 snap-start sm:w-auto sm:max-w-none"><div className="relative aspect-[.88] overflow-hidden rounded-[1.25rem] bg-[#eaeaea] sm:rounded-2xl"><img src={product.image} alt={product.name} loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-105" /><span className="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1.5 text-[8px] font-extrabold tracking-[.13em] text-[#D71920] backdrop-blur">{product.tag}</span><button type="button" aria-label={(saved.includes(product.name) ? 'Remove ' + product.name + ' from saved items' : 'Save ' + product.name)} onClick={() => toggleSaved(product.name)} className={'absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full shadow-md transition ' + (saved.includes(product.name) ? 'bg-[#D71920] text-white' : 'bg-white/95 text-[#333] hover:bg-[#D71920] hover:text-white')}><Icon name="heart" className="h-4 w-4" /></button><div className="absolute bottom-3 left-3 rounded-full bg-black/35 px-3 py-1.5 text-[8px] font-bold text-white backdrop-blur">{product.category.toUpperCase()}</div></div><div className="pt-3"><div className="flex items-start justify-between gap-2"><h3 className="text-xs font-extrabold leading-5 sm:text-sm">{product.name}</h3><span className="shrink-0 text-[10px] text-[#777]">★ {product.rating}</span></div><div className="mt-2 flex items-center justify-between"><span className="text-sm font-black">{product.price}</span><span className="text-[9px] text-[#aaa]">{product.reviews} reviews</span></div></div></article>)}
+              {visibleProducts.length === 0 && <div className="w-full rounded-2xl border border-dashed border-black/15 bg-white px-5 py-12 text-center sm:col-span-3 xl:col-span-5"><p className="text-sm font-bold">{showSaved ? 'Nothing saved yet.' : 'No matching picks found.'}</p><p className="mt-2 text-xs text-[#888]">{showSaved ? 'Tap the heart on an item to keep it here.' : 'Try another search or choose a different category.'}</p><button type="button" onClick={() => { setShowSaved(false); setSearch(''); setSelectedCategory('All'); }} className="mt-4 rounded-full bg-[#D71920] px-5 py-2.5 text-xs font-bold text-white">Show all picks</button></div>}
             </div>
-            <div className="absolute right-8 top-8 hidden rounded-full border border-white/30 bg-black/10 px-4 py-2 text-[10px] font-bold tracking-[0.16em] text-white/90 backdrop-blur sm:block">01 — 03 / MERCOVA</div>
+            <p className="mt-2 text-center text-[9px] text-[#aaa]">Illustrative preview picks — live seller catalogue integration is part of the upcoming catalogue phase.</p>
           </div>
         </section>
 
-        <section className="mx-auto grid max-w-[1400px] grid-cols-2 gap-4 px-5 py-8 sm:grid-cols-4 lg:px-10 lg:py-10">
-          {[['01','Curated discoveries','Find things worth keeping'],['02','Seller-first marketplace','Independent businesses welcome'],['03','Secure checkout journey','Clear order updates'],['04','A growing community','Shop, sell and source']].map(([n,title,desc]) => <div key={n} className="flex gap-3 border-r border-black/10 pr-2 last:border-0 sm:gap-4"><span className="pt-1 text-xs font-bold text-[#D71920]">{n}</span><div><p className="text-xs font-extrabold sm:text-sm">{title}</p><p className="mt-1 text-[10px] leading-5 text-[#777] sm:text-xs">{desc}</p></div></div>)}
+        <section id="sellers" className="reveal-on-scroll mx-auto max-w-[1440px] px-4 py-10 sm:px-7 sm:py-16 lg:px-10 lg:py-24">
+          <div className="story-panel relative overflow-hidden rounded-[1.7rem] bg-[#1c1a1a] text-white"><div className="absolute inset-0 opacity-45"><img src="https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1600&q=85" alt="" loading="lazy" className="h-full w-full object-cover" /></div><div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/65 to-black/20" /><div className="relative z-10 max-w-2xl px-6 py-12 sm:px-12 sm:py-16 lg:px-16 lg:py-20"><p className="text-[9px] font-extrabold tracking-[.22em] text-[#ff9296]">YOUR BUSINESS BELONGS HERE</p><h2 className="mt-4 text-[clamp(2.2rem,7vw,4.8rem)] font-semibold leading-[.98] tracking-[-.07em]">Your products deserve a bigger <span className="font-serif italic text-[#ff9296]">stage.</span></h2><p className="mt-5 max-w-xl text-xs leading-6 text-white/70 sm:text-sm sm:leading-7">Bring your business to a marketplace made for independent sellers and growing brands. Build your presence and connect with new customers.</p><div className="mt-7 flex flex-wrap gap-3"><button type="button" onClick={() => setAuthOpen(true)} className="rounded-full bg-[#D71920] px-6 py-3.5 text-xs font-extrabold text-white transition hover:-translate-y-1 hover:bg-[#b9141b]">Create your account <Icon name="arrow" className="ml-2 inline h-4 w-4" /></button><a href="#about" className="rounded-full border border-white/35 px-6 py-3.5 text-xs font-bold text-white transition hover:bg-white hover:text-black">Why Mercova?</a></div></div><div className="absolute bottom-7 right-7 hidden rounded-2xl border border-white/20 bg-black/20 p-5 backdrop-blur-xl sm:block"><Icon name="sparkle" className="h-7 w-7 text-[#ff9296]" /><p className="mt-3 text-xs font-bold">Built for the next<br />generation of commerce.</p></div></div>
         </section>
 
-        <section id="categories" className="bg-[#F7F7F7] py-16 sm:py-24">
-          <div className="mx-auto max-w-[1400px] px-5 lg:px-10">
-            <div className="mb-9 flex items-end justify-between gap-4"><div><p className="text-[10px] font-bold tracking-[0.22em] text-[#D71920]">EXPLORE THE POSSIBILITIES</p><h2 className="mt-3 text-4xl font-semibold tracking-[-0.065em] sm:text-5xl">Shop by category<span className="text-[#D71920]">.</span></h2><p className="mt-3 text-sm text-[#777]">A little inspiration for whatever you’re looking for.</p></div><a href="#shop" className="hidden items-center gap-2 pb-1 text-xs font-bold sm:inline-flex">View all categories <Arrow /></a></div>
-            <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">{categories.map((category,index) => <a href="#shop" key={category.name} className="category-card group relative min-h-[250px] overflow-hidden rounded-2xl bg-[#ddd] sm:min-h-[360px]"><img src={category.image} alt={category.name} className="absolute inset-0 h-full w-full object-cover transition duration-700 group-hover:scale-110" /><div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" /><div className="absolute bottom-0 left-0 p-4 text-white sm:p-6"><span className="text-[9px] font-bold tracking-[0.16em] text-white/75">0{index+1} / CATEGORY</span><h3 className="mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{category.name}</h3><p className="mt-1 text-[10px] text-white/75 sm:text-xs">{category.detail}</p><span className="mt-4 inline-flex items-center gap-2 text-[10px] font-bold sm:text-xs">{category.count} <Arrow /></span></div></a>)}</div>
-          </div>
-        </section>
-
-        <section id="shop" className="mx-auto max-w-[1400px] px-5 py-16 sm:py-24 lg:px-10">
-          <div className="mb-9 flex items-end justify-between gap-4"><div><p className="text-[10px] font-bold tracking-[0.22em] text-[#D71920]">THE MERCOVA SELECTION</p><h2 className="mt-3 text-4xl font-semibold tracking-[-0.065em] sm:text-5xl">Worth a closer look<span className="text-[#D71920]">.</span></h2><p className="mt-3 text-sm text-[#777]">A preview of the kinds of finds you’ll discover here.</p></div><a href="#shop" className="hidden items-center gap-2 pb-1 text-xs font-bold sm:inline-flex">Explore all products <Arrow /></a></div>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">{products.map(product => <article key={product.name} className="product-card group"><div className="relative aspect-[4/4.7] overflow-hidden rounded-xl bg-[#f1f1f1]"><img src={product.image} alt={product.name} className="h-full w-full object-cover transition duration-700 group-hover:scale-105" /><span className="absolute left-3 top-3 rounded-full bg-white px-3 py-1.5 text-[8px] font-extrabold tracking-[0.13em] text-[#D71920]">{product.tag}</span><button aria-label={'Save ' + product.name} className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-white/95 text-lg transition hover:bg-[#D71920] hover:text-white">♡</button></div><div className="pt-4"><p className="text-[9px] font-bold tracking-[0.13em] text-[#999]">{product.category.toUpperCase()}</p><h3 className="mt-1.5 text-sm font-bold sm:text-base">{product.name}</h3><div className="mt-2 flex items-center justify-between"><span className="text-sm font-extrabold">{product.price}</span><span className="text-[10px] text-[#777]">★ {product.rating} <span className="text-[#aaa]">({product.reviews})</span></span></div></div></article>)}</div>
-          <div className="mt-10 text-center"><a href="#shop" className="inline-flex items-center gap-3 rounded-full border border-[#181818] px-7 py-3.5 text-xs font-bold transition hover:border-[#D71920] hover:bg-[#D71920] hover:text-white">Discover the full collection <Arrow /></a></div>
-        </section>
-
-        <section id="sellers" className="bg-[#181818] text-white">
-          <div className="mx-auto grid max-w-[1400px] gap-10 px-5 py-16 sm:py-24 lg:grid-cols-[1fr_0.8fr] lg:items-center lg:px-10">
-            <div><p className="text-[10px] font-bold tracking-[0.22em] text-[#ff777b]">YOUR BUSINESS BELONGS HERE</p><h2 className="mt-4 max-w-2xl text-4xl font-semibold leading-[1.05] tracking-[-0.065em] sm:text-6xl">Have products to sell? <span className="font-serif font-normal italic text-[#ff777b]">Grow with Mercova.</span></h2><p className="mt-6 max-w-xl text-sm leading-7 text-white/65 sm:text-base">Bring your products to a marketplace built for independent sellers and growing businesses. Manage your listings, connect with customers and build your store.</p><div className="mt-8 flex flex-wrap gap-3"><a href="#join" className="rounded-full bg-[#D71920] px-7 py-4 text-xs font-bold text-white transition hover:-translate-y-1 hover:bg-[#b9141b]">Become a seller <Arrow /></a><a href="#join" className="rounded-full border border-white/30 px-7 py-4 text-xs font-bold text-white transition hover:bg-white hover:text-[#181818]">Join as a supplier</a></div></div>
-            <div className="grid grid-cols-2 gap-3 sm:gap-4"><div className="rounded-2xl border border-white/10 bg-white/[0.06] p-5 sm:p-7"><span className="text-3xl text-[#ff777b]">01</span><h3 className="mt-7 text-lg font-bold">Your products</h3><p className="mt-2 text-xs leading-6 text-white/55">Add and manage your product listings with ease.</p></div><div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.06] p-5 sm:p-7"><span className="text-3xl text-[#ff777b]">02</span><h3 className="mt-7 text-lg font-bold">Your reputation</h3><p className="mt-2 text-xs leading-6 text-white/55">Build trust through verified buyer feedback.</p></div><div className="rounded-2xl border border-white/10 bg-white/[0.06] p-5 sm:p-7"><span className="text-3xl text-[#ff777b]">03</span><h3 className="mt-7 text-lg font-bold">Your subscription</h3><p className="mt-2 text-xs leading-6 text-white/55">Simple monthly plans. No per-sale commission.</p></div><div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.06] p-5 sm:p-7"><span className="text-3xl text-[#ff777b]">04</span><h3 className="mt-7 text-lg font-bold">Your growth</h3><p className="mt-2 text-xs leading-6 text-white/55">Tools to help your business reach more people.</p></div></div>
-          </div>
-        </section>
-
-        <section id="about" className="mx-auto max-w-[1400px] px-5 py-16 text-center sm:py-24 lg:px-10"><p className="text-[10px] font-bold tracking-[0.22em] text-[#D71920]">THE MERCOVA IDEA</p><h2 className="mx-auto mt-4 max-w-3xl text-4xl font-semibold leading-tight tracking-[-0.065em] sm:text-6xl">A marketplace where good products and good businesses meet<span className="text-[#D71920]">.</span></h2><p className="mx-auto mt-6 max-w-2xl text-sm leading-7 text-[#777]">We’re building more than a place to shop. Mercova is growing into a connected space for customers, independent sellers and suppliers to discover opportunities and do business with confidence.</p></section>
+        <section id="about" className="reveal-on-scroll bg-[#f8f8f8] px-4 py-12 text-center sm:px-7 sm:py-20 lg:px-10 lg:py-24"><p className="text-[9px] font-extrabold tracking-[.22em] text-[#D71920]">THE MERCOVA IDEA</p><h2 className="mx-auto mt-3 max-w-3xl text-[clamp(2rem,6vw,4.5rem)] font-semibold leading-[1.02] tracking-[-.07em]">A marketplace where good products and good businesses <span className="font-serif italic text-[#D71920]">meet.</span></h2><p className="mx-auto mt-5 max-w-2xl text-xs leading-6 text-[#777] sm:text-sm sm:leading-7">We are building more than a place to shop. Mercova is growing into a connected space for customers, independent sellers and suppliers to discover opportunities and do business with confidence.</p><div className="mx-auto mt-9 grid max-w-3xl grid-cols-3 gap-3 sm:gap-8"><div><p className="text-2xl font-black tracking-tight sm:text-4xl">01</p><p className="mt-1 text-[9px] font-bold text-[#888] sm:text-xs">DISCOVER</p></div><div><p className="text-2xl font-black tracking-tight sm:text-4xl">02</p><p className="mt-1 text-[9px] font-bold text-[#888] sm:text-xs">CONNECT</p></div><div><p className="text-2xl font-black tracking-tight sm:text-4xl">03</p><p className="mt-1 text-[9px] font-bold text-[#888] sm:text-xs">GROW</p></div></div></section>
       </main>
 
-      <footer className="bg-[#F7F7F7] px-5 py-10 lg:px-10"><div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-7 sm:flex-row sm:items-center"><div><Brand /><p className="mt-3 text-xs text-[#777]">Shop. Sell. Source. Grow.</p></div><div className="flex flex-wrap gap-6 text-xs font-semibold text-[#555]"><a href="#shop" className="hover:text-[#D71920]">Shop</a><a href="#sellers" className="hover:text-[#D71920]">Sell on Mercova</a><a href="#about" className="hover:text-[#D71920]">About</a><a href="#signin" className="hover:text-[#D71920]">Account</a></div><p className="text-[10px] text-[#999]">© {new Date().getFullYear()} Mercova. All rights reserved.</p></div></footer>
+      <footer className="bg-[#171717] px-5 pb-9 pt-10 text-white sm:px-8 sm:pt-14 lg:px-10"><div className="mx-auto flex max-w-[1440px] flex-col justify-between gap-8 sm:flex-row sm:items-start"><div><Brand light /><p className="mt-3 text-xs text-white/45">Shop. Sell. Source. Grow.</p></div><div className="grid grid-cols-2 gap-x-12 gap-y-3 text-xs font-semibold text-white/65"><a href="#shop" className="hover:text-white">Shop</a><a href="#categories" className="hover:text-white">Categories</a><a href="#sellers" className="hover:text-white">Sell on Mercova</a><a href="#about" className="hover:text-white">About us</a></div><div className="sm:text-right"><p className="text-xs font-bold">Discover more, every day.</p><p className="mt-2 text-[10px] text-white/40">© {new Date().getFullYear()} Mercova. All rights reserved.</p></div></div></footer>
+
+      <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 border-t border-black/[.07] bg-white/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur-xl lg:hidden" aria-label="Mobile navigation">
+        <a href="#top" className="bottom-nav-item"><Icon name="home" /><span>Home</span></a>
+        <a href="#categories" className="bottom-nav-item"><Icon name="grid" /><span>Explore</span></a>
+        <button type="button" onClick={() => { setShowSaved(true); setSelectedCategory('All'); setSearch(''); document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }} className="bottom-nav-item relative"><span className="relative"><Icon name="heart" />{saved.length > 0 && <i className="nav-count">{saved.length}</i>}</span><span>Saved</span></button>
+        <button type="button" onClick={openAccount} className="bottom-nav-item"><Icon name="user" /><span>Account</span></button>
+      </nav>
+
+      {accountMenuOpen && accountEmail && <div className="fixed bottom-24 right-4 z-[60] w-[min(300px,calc(100vw-2rem))] rounded-2xl border border-black/10 bg-white p-4 shadow-2xl lg:hidden"><p className="text-[9px] font-extrabold tracking-widest text-[#999]">YOUR ACCOUNT</p><p className="mt-2 break-all text-xs font-bold">{accountEmail}</p>{isAdmin && <a href="/admin" className="mt-3 block rounded-xl bg-red-50 px-3 py-3 text-xs font-bold text-[#D71920]">Open admin dashboard →</a>}<button type="button" onClick={signOut} className="mt-2 w-full rounded-xl px-3 py-3 text-left text-xs font-bold text-[#555] hover:bg-[#f7f7f7]">Sign out</button></div>}
       {authOpen && <AuthDialog onClose={() => setAuthOpen(false)} />}
     </div>
   );
