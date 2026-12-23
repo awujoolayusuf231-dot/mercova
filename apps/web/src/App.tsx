@@ -10,6 +10,7 @@ const SellerOrders = lazy(() => import('./pages/SellerOrders'));
 const CartPage = lazy(() => import('./pages/CartPage'));
 const CustomerOrders = lazy(() => import('./pages/CustomerOrders'));
 const AdminOrderDesk = lazy(() => import('./pages/AdminOrderDesk'));
+const AdminPlatformPayments = lazy(() => import('./pages/AdminPlatformPayments'));
 
 type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left' | 'right' | 'home' | 'grid' | 'sparkle';
 type Category = { id: string; name: string; slug: string; image_url: string | null };
@@ -93,6 +94,7 @@ export default function App() {
   const isAdminRoute = currentPath === '/admin';
   const isAdminCommercialRoute = currentPath === '/admin/commercial';
   const isAdminOrdersRoute = currentPath === '/admin/orders';
+  const isAdminPlatformPaymentsRoute = currentPath === '/admin/platform-payments';
   const isSellerOrdersRoute = currentPath === '/seller/orders';
   const isCartRoute = currentPath === '/cart';
   const isCustomerOrdersRoute = currentPath === '/orders';
@@ -178,6 +180,7 @@ export default function App() {
   function scrollProducts(direction: 'left' | 'right') { productRail.current?.scrollBy({ left: direction === 'left' ? -310 : 310, behavior: 'smooth' }); }
   function runSearch() { document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }
 
+  if (isAdminPlatformPaymentsRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading platform payment settings…</div>}><AdminPlatformPayments /></Suspense>;
   if (isAdminOrdersRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading order support desk…</div>}><AdminOrderDesk /></Suspense>;
   if (isAdminRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading secure admin workspace…</div>}><AdminDashboard /></Suspense>;
   if (isAdminCommercialRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading plan management…</div>}><AdminCommercial /></Suspense>;
