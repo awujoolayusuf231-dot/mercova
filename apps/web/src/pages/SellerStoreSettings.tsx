@@ -70,8 +70,7 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
     return () => { active = false; };
   }, [ownerId, defaultName]);
 
-  async function saveStore(event: FormEvent<HTMLFormElement>, publish: boolean) {
-    event.preventDefault();
+  async function saveStore(publish: boolean) {
     setError('');
     setNotice('');
     const cleanName = name.trim();
@@ -94,7 +93,7 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
       contact_phone: phone.trim() || null,
       logo_url: logoUrl.trim() || null,
       banner_url: bannerUrl.trim() || null,
-      status: publish ? 'published' : 'draft',
+      status: publish || store?.status === 'published' ? 'published' : 'draft',
     };
     const result = store
       ? await supabase.from('seller_stores').update(values).eq('owner_id', ownerId)
@@ -117,7 +116,7 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
 
   return (
     <div className="mt-8 grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
-      <form onSubmit={(event) => void saveStore(event, false)} className="rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm sm:p-7">
+      <form onSubmit={(event) => { event.preventDefault(); void saveStore(false); }} className="rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">YOUR INDEPENDENT STORE</p><h2 className="mt-2 text-2xl font-black tracking-tight">Store identity</h2><p className="mt-2 max-w-xl text-xs leading-6 text-[#777]">This is your own storefront page. It does not replace or merge with Mercova’s marketplace homepage.</p></div>
           {store?.status === 'published' && <span className="rounded-full bg-green-50 px-3 py-2 text-[10px] font-extrabold text-green-700">PUBLISHED</span>}
@@ -135,7 +134,7 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
         {notice && <p role="status" className="mt-5 rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{notice}</p>}
         <div className="mt-6 flex flex-wrap gap-3">
           <button disabled={saving} type="submit" className="rounded-full border border-black/10 px-6 py-3 text-xs font-bold disabled:opacity-60">{saving ? 'Saving…' : 'Save as draft'}</button>
-          <button disabled={saving} type="button" onClick={(event) => { const form = event.currentTarget.form; if (form?.reportValidity()) void saveStore({ preventDefault: () => {} } as FormEvent<HTMLFormElement>, true); }} className="rounded-full bg-[#D71920] px-6 py-3 text-xs font-bold text-white disabled:opacity-60">{saving ? 'Publishing…' : store?.status === 'published' ? 'Update & keep published' : 'Publish storefront'}</button>
+          <button disabled={saving} type="button" onClick={(event) => { const form = event.currentTarget.form; if (form?.reportValidity()) void saveStore(true); }} className="rounded-full bg-[#D71920] px-6 py-3 text-xs font-bold text-white disabled:opacity-60">{saving ? 'Publishing…' : store?.status === 'published' ? 'Update & keep published' : 'Publish storefront'}</button>
           {store?.status === 'published' && <a href={'/store/' + store.slug} target="_blank" rel="noreferrer" className="rounded-full bg-red-50 px-5 py-3 text-xs font-bold text-[#D71920]">Preview storefront ↗</a>}
         </div>
         <p className="mt-4 text-[10px] leading-5 text-[#999]">Homepage featuring is managed by Mercova. Publishing your shop makes its dedicated link live; an administrator can choose to feature its store card on the Mercova homepage.</p>
