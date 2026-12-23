@@ -63,8 +63,6 @@ const paymentLabels: Record<string, string> = {
 };
 const methodLabels: Record<string, string> = {
   bank_transfer: 'Bank transfer',
-  cash_on_delivery: 'Cash on delivery',
-  cash_pickup: 'Cash on pickup',
   other: 'Other arrangement',
 };
 const money = (amount: number, currency: string) => {
