@@ -3,6 +3,7 @@ import AuthDialog from '../components/AuthDialog';
 import { supabase } from '../lib/supabase';
 import SellerStoreSettings from './SellerStoreSettings';
 import SellerPlanCenter from './SellerPlanCenter';
+import SellerPaymentSettings from './SellerPaymentSettings';
 
 type SellerRole = 'vendor' | 'supplier';
 type Category = { id: string; name: string };
@@ -29,7 +30,7 @@ export default function SellerDashboard() {
   const [products, setProducts] = useState<SellerProduct[]>([]);
   const [subscription, setSubscription] = useState<SellerSubscription | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
-  const [section, setSection] = useState<'overview' | 'products' | 'add' | 'store' | 'plans'>('overview');
+  const [section, setSection] = useState<'overview' | 'products' | 'add' | 'store' | 'plans' | 'payment'>('overview');
   const [applicationRole, setApplicationRole] = useState<SellerRole>('vendor');
   const [businessName, setBusinessName] = useState('');
   const [businessDescription, setBusinessDescription] = useState('');
@@ -300,12 +301,13 @@ export default function SellerDashboard() {
       <aside className="bg-[#171717] px-5 py-4 text-white lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:px-6 lg:py-6">
         <a href="/" className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#D71920] text-lg font-black">M</span><span className="text-2xl font-black tracking-[-.07em]">mercova<span className="text-[#ef555a]">.</span></span></a>
         <p className="mt-7 text-[10px] font-bold tracking-[.2em] text-white/40">SELLER WORKSPACE</p>
-        <nav className="mt-4 flex gap-2 overflow-x-auto lg:flex-col">{[{ id: 'overview', label: 'Overview', symbol: '▦' }, { id: 'products', label: 'My products', symbol: '▣' }, { id: 'add', label: 'Add product', symbol: '+' }, { id: 'store', label: 'My storefront', symbol: '⌂' }, { id: 'plans', label: 'Plans & billing', symbol: '◈' }].map((item) => <button key={item.id} type="button" onClick={() => setSection(item.id as 'overview' | 'products' | 'add' | 'store' | 'plans')} className={'flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition ' + (section === item.id ? 'bg-[#D71920] text-white' : 'text-white/65 hover:bg-white/10 hover:text-white')}><span>{item.symbol}</span>{item.label}</button>)}</nav>
+        <nav className="mt-4 flex gap-2 overflow-x-auto lg:flex-col">{[{ id: 'overview', label: 'Overview', symbol: '▦' }, { id: 'products', label: 'My products', symbol: '▣' }, { id: 'add', label: 'Add product', symbol: '+' }, { id: 'store', label: 'My storefront', symbol: '⌂' }, { id: 'plans', label: 'Plans & billing', symbol: '◈' }, { id: 'payment', label: 'Payment settings', symbol: '₦' }].map((item) => <button key={item.id} type="button" onClick={() => setSection(item.id as 'overview' | 'products' | 'add' | 'store' | 'plans' | 'payment')} className={'flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition ' + (section === item.id ? 'bg-[#D71920] text-white' : 'text-white/65 hover:bg-white/10 hover:text-white')}><span>{item.symbol}</span>{item.label}</button>)}</nav>
+        <a href="/seller/orders" className="mt-2 flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-white/65 transition hover:bg-white/10 hover:text-white"><span>▤</span>Orders & fulfilment</a>
         <div className="mt-6 hidden border-t border-white/10 pt-5 lg:mt-auto lg:block"><p className="truncate text-xs font-semibold text-white/80">{email}</p><p className="mt-1 text-[10px] font-bold tracking-wider text-[#ff888c]">{role.toUpperCase()}</p><button type="button" onClick={signOut} className="mt-5 text-xs font-semibold text-white/55 hover:text-white">Sign out ↗</button></div>
       </aside>
 
       <main className="min-w-0 flex-1 p-4 sm:p-7 lg:ml-64 lg:p-10">
-        <header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA BUSINESS</p><h1 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">{section === 'overview' ? 'Your workspace' : section === 'products' ? 'My products' : section === 'add' ? 'Add a product' : section === 'store' ? 'My storefront' : 'Plans & billing'}<span className="text-[#D71920]">.</span></h1><p className="mt-2 text-sm text-[#777]">Manage your Mercova listings and submissions.</p></div><div className="flex gap-2"><a href="/" className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">View storefront ↗</a><button type="button" onClick={() => { if (userId) void loadProducts(userId); }} className="rounded-full bg-[#D71920] px-4 py-2.5 text-xs font-bold text-white">Refresh</button></div></header>
+        <header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA BUSINESS</p><h1 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">{section === 'overview' ? 'Your workspace' : section === 'products' ? 'My products' : section === 'add' ? 'Add a product' : section === 'store' ? 'My storefront' : section === 'payment' ? 'Payment settings' : 'Plans & billing'}<span className="text-[#D71920]">.</span></h1><p className="mt-2 text-sm text-[#777]">Manage your Mercova listings and submissions.</p></div><div className="flex gap-2"><a href="/" className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">View storefront ↗</a><button type="button" onClick={() => { if (userId) void loadProducts(userId); }} className="rounded-full bg-[#D71920] px-4 py-2.5 text-xs font-bold text-white">Refresh</button></div></header>
 
         {productError && <p role="alert" className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{productError}</p>}
         {productNotice && <p role="status" className="mt-6 rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{productNotice}</p>}
@@ -313,6 +315,7 @@ export default function SellerDashboard() {
 
         {section === 'store' && userId && <SellerStoreSettings ownerId={userId} defaultName={application?.business_name ?? ''} />}
         {section === 'plans' && userId && <SellerPlanCenter ownerId={userId} listingCount={counts.active} />}
+        {section === 'payment' && userId && <SellerPaymentSettings ownerId={userId} />}
 
         {section === 'products' && <div className="mt-8 space-y-3">{products.length === 0 ? <div className="rounded-2xl bg-white p-10 text-center"><p className="text-sm font-bold">You have not added any products yet.</p><button type="button" onClick={() => setSection('add')} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white">Add your first product</button></div> : products.map((item) => <article key={item.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-black/[.05] bg-white p-5"><div className="min-w-[180px]"><p className="text-[9px] font-extrabold uppercase tracking-wider text-[#D71920]">{item.categories?.name || 'Uncategorised'}</p><h3 className="mt-1 font-bold">{item.name}</h3><p className="mt-1 text-xs text-[#777]">{money(Number(item.price))} · {item.stock_quantity === null ? 'Stock not tracked' : item.stock_quantity + ' in stock'}</p><p className="mt-1 text-[10px] text-[#aaa]">Added {new Date(item.created_at).toLocaleDateString()}</p></div><span className={'rounded-full px-3 py-2 text-[10px] font-extrabold ' + (item.status === 'published' ? 'bg-green-50 text-green-700' : item.status === 'pending_review' ? 'bg-amber-50 text-amber-800' : item.status === 'rejected' ? 'bg-red-50 text-red-700' : 'bg-[#f2f2f2] text-[#666]')}>{statusLabels[item.status] || item.status}</span></article>)}</div>}
 
