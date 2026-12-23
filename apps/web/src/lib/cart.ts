@@ -2,6 +2,7 @@ export type CartLine = { product_id: string; quantity: number };
 
 export const CART_STORAGE_KEY = 'mercova_cart_v1';
 export const CHECKOUT_STORAGE_KEY = 'mercova_checkout_id';
+export const CHECKOUT_CART_KEY = 'mercova_checkout_cart_v1';
 
 export function readCart(): CartLine[] {
   try {
@@ -35,15 +36,19 @@ export function addCartLine(productId: string, quantity = 1) {
   return lines;
 }
 
-export function getCheckoutId() {
+export function getCheckoutId(lines: CartLine[]) {
+  const snapshot = JSON.stringify([...lines].sort((a, b) => a.product_id.localeCompare(b.product_id)));
   let id = window.localStorage.getItem(CHECKOUT_STORAGE_KEY);
-  if (!id) {
+  const previousSnapshot = window.localStorage.getItem(CHECKOUT_CART_KEY);
+  if (!id || previousSnapshot !== snapshot) {
     id = window.crypto.randomUUID();
     window.localStorage.setItem(CHECKOUT_STORAGE_KEY, id);
+    window.localStorage.setItem(CHECKOUT_CART_KEY, snapshot);
   }
   return id;
 }
 
 export function resetCheckoutId() {
   window.localStorage.removeItem(CHECKOUT_STORAGE_KEY);
+  window.localStorage.removeItem(CHECKOUT_CART_KEY);
 }
