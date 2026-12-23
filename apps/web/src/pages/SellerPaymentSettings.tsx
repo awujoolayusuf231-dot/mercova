@@ -10,9 +10,7 @@ type SettingsRow = {
 };
 const methods = [
   { id: 'bank_transfer', label: 'Bank transfer', hint: 'Share your bank name, account name and number.' },
-  { id: 'cash_on_delivery', label: 'Cash on delivery', hint: 'Collect payment when the order reaches the buyer.' },
-  { id: 'cash_pickup', label: 'Cash on pickup', hint: 'Collect payment when the buyer picks up.' },
-  { id: 'other', label: 'Other arrangement', hint: 'Explain the agreed payment arrangement in your instructions.' },
+  { id: 'other', label: 'Other pre-dispatch payment', hint: 'Explain an agreed payment method that is completed before dispatch.' },
 ];
 
 export default function SellerPaymentSettings({ ownerId }: { ownerId: string }) {
