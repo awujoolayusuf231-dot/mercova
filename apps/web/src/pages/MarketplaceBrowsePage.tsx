@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { addCartLine } from '../lib/cart';
 
@@ -60,34 +60,35 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
     setLoadingMore(false);
     setError('');
     setProducts([]);
-    const query = supabase.from('products')
-      .select('id,name,slug,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,owner_id,owner_role,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' })
-      .eq('status', 'published').eq('is_active', true)
-      .order('published_at', { ascending: false })
-      .range(0, PAGE_SIZE - 1);
-    const scoped = mode === 'category' && category ? query.eq('category_id', category.id) : query;
-    void scoped.then(async ({ data, count, error: queryError }) => {
-      if (!active) return;
-      if (queryError) setError(queryError.message);
-      else {
-        const rows = (data ?? []) as unknown as Product[];
-        setProducts(rows);
-        setTotal(count ?? rows.length);
-        const owners = [...new Set(rows.filter((item) => item.owner_role !== 'platform').map((item) => item.owner_id))];
-        if (owners.length) {
-          const { data: storeRows } = await supabase.from('seller_stores').select('owner_id,store_name,slug').in('owner_id', owners).eq('status', 'published');
-          if (active) setStores(Object.fromEntries((storeRows ?? []).map((item) => [item.owner_id, item as Store])));
+    const searchTerm = search.trim();
+    const timer = window.setTimeout(() => {
+      let query = supabase.from('products')
+        .select('id,name,slug,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,owner_id,owner_role,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' })
+        .eq('status', 'published').eq('is_active', true)
+        .order('published_at', { ascending: false })
+        .range(0, PAGE_SIZE - 1);
+      if (mode === 'category' && category) query = query.eq('category_id', category.id);
+      if (searchTerm) query = query.ilike('name', '%' + searchTerm + '%');
+      void query.then(async ({ data, count, error: queryError }) => {
+        if (!active) return;
+        if (queryError) setError(queryError.message);
+        else {
+          const rows = (data ?? []) as unknown as Product[];
+          setProducts(rows);
+          setTotal(count ?? rows.length);
+          const owners = [...new Set(rows.filter((item) => item.owner_role !== 'platform').map((item) => item.owner_id))];
+          if (owners.length) {
+            const { data: storeRows } = await supabase.from('seller_stores').select('owner_id,store_name,slug').in('owner_id', owners).eq('status', 'published');
+            if (active) setStores(Object.fromEntries((storeRows ?? []).map((item) => [item.owner_id, item as Store])));
+          }
         }
-      }
-      setLoading(false);
-    });
-    return () => { active = false; };
-  }, [mode, category?.id, categoryResolved]);
+        setLoading(false);
+      });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [mode, category?.id, categoryResolved, search]);
 
-  const visibleProducts = useMemo(() => products.filter((item) => {
-    const haystack = [item.name, item.short_description ?? '', item.categories?.name ?? '', stores[item.owner_id]?.store_name ?? ''].join(' ').toLowerCase();
-    return haystack.includes(search.trim().toLowerCase());
-  }), [products, search, stores]);
+  const visibleProducts = products;
 
   async function loadMore() {
     if (loadingMore || products.length >= total) return;
@@ -98,6 +99,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
       .eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false })
       .range(nextOffset, nextOffset + PAGE_SIZE - 1);
     if (mode === 'category' && category) query = query.eq('category_id', category.id);
+    if (search.trim()) query = query.ilike('name', '%' + search.trim() + '%');
     const { data, error: queryError } = await query;
     if (queryError) setError(queryError.message);
     else {
@@ -140,7 +142,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
           <p className="text-[9px] font-extrabold tracking-[.22em] text-[#ff999d]">{mode === 'explore' ? 'THE MERCOVA DIRECTORY' : mode === 'category' ? 'SHOP BY CATEGORY' : 'THE COMPLETE MARKETPLACE'}</p>
           <h1 className="mt-3 max-w-3xl text-4xl font-black tracking-[-.065em] sm:text-6xl">{title}<span className="text-[#ff777b]">.</span></h1>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-white/65">{intro}</p>
-          {mode !== 'explore' && <label className="mt-7 flex max-w-xl items-center gap-3 rounded-full border border-white/15 bg-white/10 px-5 py-3.5 focus-within:border-[#ff777b]"><span className="text-white/55">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={'Search ' + (mode === 'category' ? 'this category' : 'all products')} className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-white/45" /></label>}
+          {mode !== 'explore' && <label className="mt-7 flex max-w-xl items-center gap-3 rounded-full border border-white/15 bg-white/10 px-5 py-3.5 focus-within:border-[#ff777b]"><span className="text-white/55">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={'Search ' + (mode === 'category' ? 'this category' : 'all products') + ' by name'} className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-white/45" /></label>}
         </div>
 
         {mode === 'explore' && <section className="mt-10"><div className="flex items-end justify-between gap-3"><div><p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">ALL COLLECTIONS</p><h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Find your next favourite</h2></div><a href="/shop" className="text-xs font-bold text-[#D71920]">Shop all products ↗</a></div>
