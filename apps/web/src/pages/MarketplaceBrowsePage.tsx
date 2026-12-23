@@ -33,7 +33,6 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
-  const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [cartMessage, setCartMessage] = useState('');
   const category = categories.find((item) => item.slug === pathSlug);
@@ -58,7 +57,6 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
     setLoading(true);
     setLoadingMore(false);
     setError('');
-    setOffset(0);
     setProducts([]);
     const query = supabase.from('products')
       .select('id,name,slug,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,owner_id,owner_role,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' })
