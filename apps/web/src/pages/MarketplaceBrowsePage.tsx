@@ -27,6 +27,7 @@ function imageFor(product: Product) {
 export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explore' | 'category' }) {
   const pathSlug = decodeURIComponent(window.location.pathname.split('/').filter(Boolean).at(-1) ?? '');
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [stores, setStores] = useState<Record<string, Store>>({});
   const [search, setSearch] = useState('');
@@ -36,7 +37,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
   const [total, setTotal] = useState(0);
   const [cartMessage, setCartMessage] = useState('');
   const category = categories.find((item) => item.slug === pathSlug);
-  const categoryResolved = mode !== 'category' || categories.length > 0;
+  const categoryResolved = mode !== 'category' || categoriesLoaded;
 
   useEffect(() => {
     let active = true;
@@ -45,6 +46,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
         if (!active) return;
         if (queryError) setError(queryError.message);
         else setCategories((data ?? []) as Category[]);
+        setCategoriesLoaded(true);
       });
     return () => { active = false; };
   }, []);
@@ -133,6 +135,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
       </header>
 
       <main className="mx-auto max-w-[1440px] px-4 pb-20 pt-8 sm:px-7 sm:pt-12 lg:px-10">
+        {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-xs text-red-700">{error}</p>}
         <div className="rounded-[1.8rem] bg-[#191919] px-6 py-10 text-white sm:px-10 sm:py-14">
           <p className="text-[9px] font-extrabold tracking-[.22em] text-[#ff999d]">{mode === 'explore' ? 'THE MERCOVA DIRECTORY' : mode === 'category' ? 'SHOP BY CATEGORY' : 'THE COMPLETE MARKETPLACE'}</p>
           <h1 className="mt-3 max-w-3xl text-4xl font-black tracking-[-.065em] sm:text-6xl">{title}<span className="text-[#ff777b]">.</span></h1>
