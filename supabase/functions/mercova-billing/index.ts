@@ -433,8 +433,9 @@ async function syncStripeSubscription(stripe: Stripe, subscriptionId: string, pa
     const { data } = await supabase.from("billing_payments").select("*").eq("id", paymentId ?? metadata.payment_id).maybeSingle();
     payment = data;
   }
-  const periodStart = toIso(subscription.current_period_start);
-  const periodEnd = toIso(subscription.current_period_end);
+  const subscriptionItem = subscription.items?.data?.[0] ?? {};
+  const periodStart = toIso(subscriptionItem.current_period_start ?? subscription.current_period_start);
+  const periodEnd = toIso(subscriptionItem.current_period_end ?? subscription.current_period_end);
   const customerId = typeof subscription.customer === "string" ? subscription.customer : subscription.customer?.id ?? null;
   const ownerId = payment?.owner_id ?? metadata.owner_id;
   const planId = payment?.plan_id ?? metadata.plan_id;
@@ -548,8 +549,9 @@ async function handleStripeEvent(event: any) {
     const status = event.type === "customer.subscription.deleted" ? "cancelled" :
       (sub.status === "active" || sub.status === "trialing") ? "active" :
       sub.status === "past_due" ? "past_due" : "cancelled";
-    const periodStart = toIso(sub.current_period_start);
-    const periodEnd = toIso(sub.current_period_end);
+    const subscriptionItem = sub.items?.data?.[0] ?? {};
+    const periodStart = toIso(subscriptionItem.current_period_start ?? sub.current_period_start);
+    const periodEnd = toIso(subscriptionItem.current_period_end ?? sub.current_period_end);
     const graceEnd = status === "past_due" ? new Date(Date.now() + 5 * 86400000).toISOString() : null;
     await supabase.from("billing_provider_subscriptions").update({
       status, cancel_at_period_end: Boolean(sub.cancel_at_period_end), current_period_start: periodStart,
@@ -603,11 +605,13 @@ async function cancelSubscription(req: Request) {
   if (providerSub.provider === "stripe") {
     const stripe = await getStripe();
     const updated = await stripe.subscriptions.update(providerSub.external_subscription_id, { cancel_at_period_end: true });
+    const updatedItem = updated.items?.data?.[0] ?? {};
+    const periodEnd = toIso(updatedItem.current_period_end ?? updated.current_period_end);
     await supabase.from("billing_provider_subscriptions").update({
-      cancel_at_period_end: true, current_period_end: toIso(updated.current_period_end),
+      cancel_at_period_end: true, current_period_end: periodEnd,
     }).eq("id", providerSub.id);
-    await supabase.from("seller_subscriptions").update({ cancel_at_period_end: true, current_period_end: toIso(updated.current_period_end) }).eq("owner_id", user.id);
-    return json({ cancelled: true, atPeriodEnd: true, periodEnd: toIso(updated.current_period_end) });
+    await supabase.from("seller_subscriptions").update({ cancel_at_period_end: true, current_period_end: periodEnd }).eq("owner_id", user.id);
+    return json({ cancelled: true, atPeriodEnd: true, periodEnd });
   }
   if (!providerSub.provider_token) return fail("Paystack has not supplied the subscription cancellation token yet. Please contact Mercova support to cancel this subscription.", 409);
   await paystackRequest("/subscription/disable", {
