@@ -46,14 +46,16 @@ export default function SellerPlanCenter({ ownerId, listingCount }: SellerPlanCe
   useEffect(() => { void load(); }, [ownerId]);
 
   const currentPlan = subscription?.plan ?? null;
+  const subscriptionExpired = Boolean(subscription && subscription.status !== 'active') || Boolean(subscription?.current_period_end && new Date(subscription.current_period_end).getTime() <= Date.now());
+  const subscriptionIsActive = Boolean(currentPlan && subscription?.status === 'active' && !subscriptionExpired);
   const pending = useMemo(() => requests.find((request) => request.status === 'pending'), [requests]);
-  const limit = currentPlan?.max_products ?? null;
+  const limit = currentPlan ? currentPlan.max_products : 0;
   const atLimit = limit !== null && listingCount >= limit;
 
   async function requestUpgrade(plan: Plan) {
     setError('');
     setNotice('');
-    if (plan.slug === 'freemium' || plan.id === currentPlan?.id) return;
+    if (plan.slug === 'freemium' || (plan.id === currentPlan?.id && subscriptionIsActive)) return;
     if (plan.monthly_price === null) {
       setError('Mercova has not published the monthly price for this plan yet.');
       return;
@@ -82,8 +84,8 @@ export default function SellerPlanCenter({ ownerId, listingCount }: SellerPlanCe
       {notice && <p role="status" className="rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{notice}</p>}
       <section className="rounded-2xl bg-[#181818] p-6 text-white sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#ff9296]">YOUR CURRENT PLAN</p><h2 className="mt-2 text-3xl font-black tracking-tight">{currentPlan?.name ?? 'Plan not assigned'}</h2><p className="mt-2 text-xs text-white/60">{subscription?.status === 'active' ? 'Your seller subscription is active.' : 'Your seller subscription needs attention.'}</p></div>
-          <span className="rounded-full border border-white/20 px-3 py-2 text-[9px] font-extrabold tracking-wider">{(subscription?.status ?? 'unavailable').toUpperCase()}</span>
+          <div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#ff9296]">YOUR CURRENT PLAN</p><h2 className="mt-2 text-3xl font-black tracking-tight">{currentPlan?.name ?? 'Plan not assigned'}</h2><p className="mt-2 text-xs text-white/60">{subscriptionIsActive ? 'Your seller subscription is active.' : subscription ? 'Your seller subscription has expired or needs attention.' : 'No seller subscription has been assigned yet.'}</p></div>
+          <span className="rounded-full border border-white/20 px-3 py-2 text-[9px] font-extrabold tracking-wider">{subscriptionIsActive ? 'ACTIVE' : subscriptionExpired ? 'EXPIRED' : (subscription?.status ?? 'UNAVAILABLE').toUpperCase()}</span>
         </div>
         <div className="mt-7 grid gap-4 sm:grid-cols-2">
           <div className="rounded-xl bg-white/10 p-4"><p className="text-[10px] font-bold text-white/55">LISTING USAGE</p><p className="mt-2 text-3xl font-black">{listingCount}<span className="ml-1 text-base font-semibold text-white/50">/ {limit === null ? 'Unlimited' : limit}</span></p><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/15"><div className="h-full rounded-full bg-[#ff9296]" style={{ width: limit === null ? '100%' : Math.min(100, (listingCount / limit) * 100) + '%' }} /></div></div>
@@ -96,7 +98,8 @@ export default function SellerPlanCenter({ ownerId, listingCount }: SellerPlanCe
         <div className="mb-5"><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">CHOOSE YOUR GROWTH LEVEL</p><h2 className="mt-2 text-2xl font-black tracking-tight">Mercova seller plans</h2><p className="mt-2 text-xs leading-6 text-[#777]">Every seller starts with Freemium. Upgrade requests are reviewed by Mercova before your plan changes.</p></div>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {plans.map((plan) => {
-            const isCurrent = currentPlan?.id === plan.id;
+            const isCurrent = currentPlan?.id === plan.id && subscriptionIsActive;
+            const isRenewal = currentPlan?.id === plan.id && !subscriptionIsActive;
             const isFreemium = plan.slug === 'freemium';
             const features = Array.isArray(plan.features) ? plan.features : [];
             return <article key={plan.id} className={'relative flex flex-col rounded-2xl border bg-white p-5 shadow-sm ' + (isCurrent ? 'border-[#D71920] ring-1 ring-[#D71920]' : 'border-black/[.07]')}>
@@ -106,7 +109,7 @@ export default function SellerPlanCenter({ ownerId, listingCount }: SellerPlanCe
               <p className="mt-2 min-h-[44px] text-xs leading-5 text-[#777]">{plan.description}</p>
               <p className="mt-4 rounded-xl bg-[#f7f7f7] px-3 py-3 text-xs font-extrabold">{plan.max_products === null ? 'Unlimited product listings' : 'Up to ' + plan.max_products + ' product listings'}</p>
               <ul className="mt-4 flex-1 space-y-2">{features.map((feature) => <li key={feature} className="flex gap-2 text-[10px] leading-5 text-[#666]"><span className="font-black text-[#D71920]">✓</span>{feature}</li>)}</ul>
-              <button disabled={isCurrent || isFreemium || plan.monthly_price === null || Boolean(pending) || Boolean(busyPlan)} onClick={() => { void requestUpgrade(plan); }} type="button" className={'mt-5 w-full rounded-full px-4 py-3 text-[10px] font-extrabold disabled:cursor-not-allowed disabled:opacity-45 ' + (isCurrent ? 'bg-[#f2f2f2] text-[#777]' : 'bg-[#D71920] text-white hover:bg-[#b9141b]')}>{isCurrent ? 'Your current plan' : isFreemium ? 'Included by default' : plan.monthly_price === null ? 'Price not published yet' : pending ? 'Request under review' : busyPlan === plan.id ? 'Sending…' : 'Request upgrade'}</button>
+              <button disabled={isCurrent || isFreemium || plan.monthly_price === null || Boolean(pending) || Boolean(busyPlan)} onClick={() => { void requestUpgrade(plan); }} type="button" className={'mt-5 w-full rounded-full px-4 py-3 text-[10px] font-extrabold disabled:cursor-not-allowed disabled:opacity-45 ' + (isCurrent ? 'bg-[#f2f2f2] text-[#777]' : 'bg-[#D71920] text-white hover:bg-[#b9141b]')}>{isCurrent ? 'Your current plan' : isFreemium ? 'Included by default' : plan.monthly_price === null ? 'Price not published yet' : pending ? 'Request under review' : busyPlan === plan.id ? 'Sending…' : isRenewal ? 'Request renewal' : 'Request upgrade'}</button>
             </article>;
           })}
         </div>
