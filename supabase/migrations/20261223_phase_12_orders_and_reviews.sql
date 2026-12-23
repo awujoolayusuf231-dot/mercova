@@ -288,6 +288,8 @@ declare
   v_group_key text;
   v_previous_group_key text := null;
   v_group_subtotal numeric(14,2) := 0;
+  v_group_seller_id uuid;
+  v_group_currency text;
   v_result jsonb := '[]'::jsonb;
   v_processed integer := 0;
   v_requested integer;
@@ -345,7 +347,7 @@ begin
 
   for v_product in
     select p.id, p.owner_id, p.owner_role, p.name, p.slug, p.sku, p.price,
-           p.currency, p.stock_quantity, p.reserved_quantity, requested.quantity,
+           p.currency, p.stock_quantity, p.reserved_quantity, p.status, p.is_active, requested.quantity,
            (select pi.storage_path from public.product_images pi
             where pi.product_id = p.id order by pi.sort_order asc limit 1) as image_path
     from public.products p
@@ -381,8 +383,8 @@ begin
     if v_previous_group_key is distinct from v_group_key then
       if v_order_id is not null then
         v_result := v_result || jsonb_build_array(jsonb_build_object(
-          'id', v_order_id, 'order_number', v_order_number, 'seller_id', v_product.owner_id,
-          'seller_name', v_store_name, 'currency', trim(v_product.currency),
+          'id', v_order_id, 'order_number', v_order_number, 'seller_id', v_group_seller_id,
+          'seller_name', v_store_name, 'currency', v_group_currency,
           'total_amount', v_group_subtotal, 'status', 'pending_payment'
         ));
       end if;
@@ -418,6 +420,8 @@ begin
       ) returning id, order_number into v_order_id, v_order_number;
 
       v_group_subtotal := 0;
+      v_group_seller_id := v_product.owner_id;
+      v_group_currency := trim(v_product.currency);
       v_previous_group_key := v_group_key;
     end if;
 
