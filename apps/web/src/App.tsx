@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AuthDialog from './components/AuthDialog';
 import { supabase } from './lib/supabase';
-import AdminDashboard from './pages/AdminDashboard';
-import SellerDashboard from './pages/SellerDashboard';
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const SellerDashboard = lazy(() => import('./pages/SellerDashboard'));
 
 type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left' | 'right' | 'home' | 'grid' | 'sparkle';
 type Category = { id: string; name: string; slug: string; image_url: string | null };
@@ -149,8 +149,8 @@ export default function App() {
   function scrollProducts(direction: 'left' | 'right') { productRail.current?.scrollBy({ left: direction === 'left' ? -310 : 310, behavior: 'smooth' }); }
   function runSearch() { document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }
 
-  if (isAdminRoute) return <AdminDashboard />;
-  if (isSellerRoute) return <SellerDashboard />;
+  if (isAdminRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading secure admin workspace…</div>}><AdminDashboard /></Suspense>;
+  if (isSellerRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller workspace…</div>}><SellerDashboard /></Suspense>;
   const slide = slides[activeSlide];
 
   return (
