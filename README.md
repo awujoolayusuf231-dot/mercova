@@ -1,35 +1,38 @@
 # Mercova
 
-Mercova is a multi-stage commerce platform designed to grow from a curated dropshipping storefront into a supplier wholesale portal and a multi-vendor marketplace.
+Mercova is being built as a scalable commerce platform: first a curated retail dropshipping store, then a supplier wholesale portal and a multi-vendor marketplace.
 
-## Product roadmap
-
+## Roadmap
 1. **Retail storefront** — Mercova-owned curated products sourced through AliExpress and CJdropshipping.
-2. **Supplier portal** — supplier onboarding, wholesale catalogues, bulk enquiries and fulfilment workflows.
-3. **Multi-vendor marketplace** — seller onboarding, independent storefronts, vendor catalogue and order management.
-4. **International expansion** — country-specific operations, currencies, shipping and payment methods.
+2. **Supplier portal** — supplier onboarding, wholesale catalogues, minimum order quantities, bulk enquiries and fulfilment workflows.
+3. **Multi-vendor marketplace** — seller onboarding, independent storefronts, vendor catalogues and order management.
+4. **International expansion** — country-specific operations, currencies, logistics and payment methods.
 
-## Planned architecture
-
-- `apps/web`: React + TypeScript + Vite + Tailwind CSS customer experience and role-based account areas.
-- `apps/api`: NestJS API for business rules, privileged operations, payment webhooks, scheduled work and integrations.
+## Monorepo
+- `apps/web`: React, TypeScript, Vite and Tailwind CSS.
+- `apps/api`: NestJS API for business rules, permissions, payment webhooks, scheduled jobs and integrations.
 - Supabase: PostgreSQL, Auth, Storage and Realtime.
-- Paystack and Stripe: payment providers, enabled according to merchant and country eligibility.
 
-A single identity can hold multiple roles (customer, vendor and supplier). Each role gets its own permissions and dashboard; platform administrators have a separately protected role.
-
-## Security principles
-
-- All application tables in exposed schemas must have Row Level Security enabled.
-- Never expose Supabase secret keys or payment secrets in browser code.
-- Verify Supabase access tokens in the API and enforce role permissions server-side.
-- Payment state is confirmed from verified provider webhooks, not from browser redirects.
-- Keep supplier, vendor, customer and admin permissions separate.
+A single identity may hold multiple roles (customer, vendor and supplier). Each role has its own dashboard and permissions. Platform administration is separately protected.
 
 ## Local development
+Requirements: Node.js 22.12+ and npm.
 
-The monorepo uses npm workspaces. See each app's README and `.env.example` for setup. Use Node.js 22.12 or later.
+```bash
+npm install
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env
+npm run dev:api
+npm run dev:web
+```
 
-## Status
+The API is available at `http://localhost:4000/api/v1`; the web app runs at `http://localhost:5173`.
 
-Initial project foundation is being established. No production schema or payment credentials are committed to this repository.
+## Security rules
+- Enable RLS on every application table in exposed schemas.
+- Never expose Supabase secret keys or payment secrets to the browser.
+- Verify Supabase access tokens in NestJS and enforce permissions server-side.
+- Confirm payment status through signed provider webhooks, not browser redirects.
+- Keep payment operations idempotent and maintain an auditable transaction ledger.
+
+No production database tables or payment credentials are added in this foundation change.
