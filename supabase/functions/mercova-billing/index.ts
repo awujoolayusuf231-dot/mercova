@@ -198,7 +198,7 @@ async function activatePayment(payment: any, details: {
   await supabase.from("seller_subscriptions").upsert({
     owner_id: payment.owner_id, plan_id: payment.plan_id, status: "active",
     current_period_start: periodStart, current_period_end: periodEnd,
-    payment_provider: payment.provider, payment_reference: payment.reference, admin_note: null,
+    payment_provider: payment.provider, payment_reference: payment.reference, cancel_at_period_end: false, admin_note: null,
   }, { onConflict: "owner_id" });
 }
 
@@ -242,6 +242,7 @@ async function updatePaystackSubscription(event: any) {
   await supabase.from("seller_subscriptions").update({
     status: disabled ? "cancelled" : failed ? "past_due" : "active",
     current_period_end: periodEnd ? new Date(periodEnd).toISOString() : existing.current_period_end,
+    cancel_at_period_end: event.event === "subscription.not_renew" || existing.cancel_at_period_end,
   }).eq("owner_id", existing.owner_id);
 }
 
@@ -270,6 +271,7 @@ async function handlePaystackEvent(event: any) {
           await supabase.from("seller_subscriptions").update({
             payment_provider: "paystack", current_period_start: periodStart,
             current_period_end: periodEnd ? new Date(periodEnd).toISOString() : addMonth().toISOString(),
+            cancel_at_period_end: false,
           }).eq("owner_id", recentPayment.owner_id);
         }
       }
@@ -340,6 +342,7 @@ async function syncStripeSubscription(stripe: Stripe, subscriptionId: string, pa
     await supabase.from("seller_subscriptions").update({
       status: subscription.status === "active" || subscription.status === "trialing" ? "active" : subscription.status === "past_due" ? "past_due" : "cancelled",
       current_period_start: periodStart, current_period_end: periodEnd,
+      cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
     }).eq("owner_id", existing.owner_id);
     return;
   }
@@ -353,6 +356,7 @@ async function syncStripeSubscription(stripe: Stripe, subscriptionId: string, pa
   await supabase.from("seller_subscriptions").upsert({
     owner_id: ownerId, plan_id: planId, status, current_period_start: periodStart, current_period_end: periodEnd,
     payment_provider: "stripe", payment_reference: metadata.reference ?? payment?.reference ?? null,
+    cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
   }, { onConflict: "owner_id" });
   if (payment && (status === "active" || status === "trialing")) {
     await supabase.from("billing_payments").update({
@@ -402,7 +406,7 @@ async function handleStripeEvent(event: any) {
       status, cancel_at_period_end: Boolean(sub.cancel_at_period_end), current_period_start: periodStart,
       current_period_end: periodEnd, grace_period_end: graceEnd,
     }).eq("owner_id", existing.owner_id).eq("provider", "stripe");
-    await supabase.from("seller_subscriptions").update({ status, current_period_start: periodStart, current_period_end: periodEnd }).eq("owner_id", existing.owner_id);
+    await supabase.from("seller_subscriptions").update({ status, current_period_start: periodStart, current_period_end: periodEnd, cancel_at_period_end: Boolean(sub.cancel_at_period_end) }).eq("owner_id", existing.owner_id);
   }
 }
 
@@ -444,7 +448,7 @@ async function handleWebhook(provider: "paystack" | "stripe", req: Request) {
 async function cancelSubscription(req: Request) {
   const user = await authenticate(req);
   const { data: providerSub, error } = await supabase.from("billing_provider_subscriptions").select("*")
-    .eq("owner_id", user.id).maybeSingle();
+    .eq("owner_id", user.id).in("status", ["active", "past_due"]).maybeSingle();
   if (error || !providerSub) return fail("No paid payment-provider subscription was found.", 404);
   if (providerSub.status === "cancelled") return json({ cancelled: true });
   if (providerSub.provider === "stripe") {
@@ -453,6 +457,7 @@ async function cancelSubscription(req: Request) {
     await supabase.from("billing_provider_subscriptions").update({
       cancel_at_period_end: true, current_period_end: toIso(updated.current_period_end),
     }).eq("id", providerSub.id);
+    await supabase.from("seller_subscriptions").update({ cancel_at_period_end: true, current_period_end: toIso(updated.current_period_end) }).eq("owner_id", user.id);
     return json({ cancelled: true, atPeriodEnd: true, periodEnd: toIso(updated.current_period_end) });
   }
   if (!providerSub.provider_token) return fail("Paystack has not supplied the subscription cancellation token yet. Please contact Mercova support to cancel this subscription.", 409);
@@ -461,7 +466,7 @@ async function cancelSubscription(req: Request) {
     token: providerSub.provider_token,
   }, "POST");
   await supabase.from("billing_provider_subscriptions").update({ status: "cancelled", cancel_at_period_end: false }).eq("id", providerSub.id);
-  await supabase.from("seller_subscriptions").update({ status: "cancelled" }).eq("owner_id", user.id);
+  await supabase.from("seller_subscriptions").update({ status: "cancelled", cancel_at_period_end: false }).eq("owner_id", user.id);
   return json({ cancelled: true, atPeriodEnd: false });
 }
 
