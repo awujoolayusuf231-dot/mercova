@@ -71,6 +71,19 @@ create table if not exists public.seller_stores (
 create unique index if not exists seller_stores_slug_lower_unique on public.seller_stores(lower(slug));
 create index if not exists seller_stores_featured_idx on public.seller_stores(is_featured,featured_order) where status = 'published';
 
+create or replace function private.has_active_seller_subscription(seller_id uuid)
+returns boolean language sql stable security definer
+set search_path = public, private, pg_temp
+as $
+  select exists (
+    select 1 from public.seller_subscriptions ss
+    join public.subscription_plans sp on sp.id = ss.plan_id
+    where ss.owner_id = seller_id and ss.status = 'active' and sp.is_active = true
+      and (ss.current_period_end is null or ss.current_period_end > now())
+  );
+$;
+grant execute on function private.has_active_seller_subscription(uuid) to anon,authenticated;
+
 alter table public.subscription_plans enable row level security;
 alter table public.seller_subscriptions enable row level security;
 alter table public.subscription_change_requests enable row level security;
