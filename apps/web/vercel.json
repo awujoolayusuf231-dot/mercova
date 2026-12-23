@@ -27,6 +27,14 @@
     {
       "source": "/store/(.*)",
       "destination": "/index.html"
+    },
+    {
+      "source": "/cart",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/orders",
+      "destination": "/index.html"
     }
   ]
 }

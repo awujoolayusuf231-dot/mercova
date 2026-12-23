@@ -1,17 +1,23 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AuthDialog from './components/AuthDialog';
+import { addCartLine, readCart } from './lib/cart';
 import { supabase } from './lib/supabase';
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const AdminCommercial = lazy(() => import('./pages/AdminCommercial'));
 const SellerDashboard = lazy(() => import('./pages/SellerDashboard'));
 const SellerStorefront = lazy(() => import('./pages/SellerStorefront'));
+const SellerOrders = lazy(() => import('./pages/SellerOrders'));
+const CartPage = lazy(() => import('./pages/CartPage'));
+const CustomerOrders = lazy(() => import('./pages/CustomerOrders'));
+const AdminOrderDesk = lazy(() => import('./pages/AdminOrderDesk'));
+const AdminPlatformPayments = lazy(() => import('./pages/AdminPlatformPayments'));
 
 type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left' | 'right' | 'home' | 'grid' | 'sparkle';
 type Category = { id: string; name: string; slug: string; image_url: string | null };
 type FeaturedStore = { id: string; store_name: string; slug: string; description: string; logo_url: string | null; banner_url: string | null };
 type Product = {
   id: string; name: string; slug: string; short_description: string | null; description: string | null;
-  price: number; compare_at_price: number | null; currency: string; stock_quantity: number | null;
+  price: number; compare_at_price: number | null; currency: string; stock_quantity: number | null; reserved_quantity: number;
   category_id: string | null; categories: { name: string; slug?: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
 };
@@ -75,6 +81,8 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [saved, setSaved] = useState<string[]>([]);
+  const [cartCount, setCartCount] = useState(() => readCart().reduce((sum, item) => sum + item.quantity, 0));
+  const [productRatings, setProductRatings] = useState<Record<string, { average_rating: number; review_count: number }>>({});
   const [showSaved, setShowSaved] = useState(false);
   const [catalogueCategories, setCatalogueCategories] = useState<Category[]>([]);
   const [catalogueProducts, setCatalogueProducts] = useState<Product[]>([]);
@@ -85,6 +93,11 @@ export default function App() {
   const currentPath = window.location.pathname.replace(/\/+$/, '');
   const isAdminRoute = currentPath === '/admin';
   const isAdminCommercialRoute = currentPath === '/admin/commercial';
+  const isAdminOrdersRoute = currentPath === '/admin/orders';
+  const isAdminPlatformPaymentsRoute = currentPath === '/admin/platform-payments';
+  const isSellerOrdersRoute = currentPath === '/seller/orders';
+  const isCartRoute = currentPath === '/cart';
+  const isCustomerOrdersRoute = currentPath === '/orders';
   const isSellerRoute = currentPath === '/seller' || currentPath === '/supplier';
   const isSellerStorefrontRoute = /^\/store\/[^/]+$/.test(currentPath);
 
@@ -117,10 +130,11 @@ export default function App() {
       if (isSellerStorefrontRoute) return;
       setCatalogueLoading(true);
       setCatalogueError('');
-      const [categoryResult, productResult, storesResult] = await Promise.all([
+      const [categoryResult, productResult, storesResult, ratingsResult] = await Promise.all([
         supabase.from('categories').select('id,name,slug,image_url').eq('is_active', true).order('sort_order', { ascending: true }),
-        supabase.from('products').select('id,name,slug,short_description,description,price,compare_at_price,currency,stock_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)').eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).limit(60),
+        supabase.from('products').select('id,name,slug,short_description,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)').eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).limit(60),
         supabase.from('seller_stores').select('id,store_name,slug,description,logo_url,banner_url').eq('status', 'published').eq('is_featured', true).order('featured_order', { ascending: true }).limit(8),
+        supabase.from('product_review_summaries').select('product_id,average_rating,review_count'),
       ]);
       if (!active) return;
       if (categoryResult.error || productResult.error) setCatalogueError(categoryResult.error?.message ?? productResult.error?.message ?? 'We could not load the catalogue.');
@@ -129,6 +143,10 @@ export default function App() {
         setCatalogueProducts((productResult.data ?? []) as unknown as Product[]);
       }
       if (!storesResult.error) setFeaturedStores((storesResult.data ?? []) as FeaturedStore[]);
+      if (!ratingsResult.error) {
+        const summaries = Object.fromEntries((ratingsResult.data ?? []).map((row) => [row.product_id, { average_rating: Number(row.average_rating), review_count: Number(row.review_count) }]));
+        setProductRatings(summaries);
+      }
       setCatalogueLoading(false);
     }
     void loadCatalogue();
@@ -155,11 +173,20 @@ export default function App() {
   async function signOut() { await supabase.auth.signOut(); setAccountMenuOpen(false); setMobileMenuOpen(false); }
   function openAccount() { if (accountEmail) setAccountMenuOpen((open) => !open); else setAuthOpen(true); }
   function toggleSaved(id: string) { setSaved((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }
+  function addProductToCart(productId: string) {
+    const next = addCartLine(productId);
+    setCartCount(next.reduce((sum, item) => sum + item.quantity, 0));
+  }
   function scrollProducts(direction: 'left' | 'right') { productRail.current?.scrollBy({ left: direction === 'left' ? -310 : 310, behavior: 'smooth' }); }
   function runSearch() { document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }
 
+  if (isAdminPlatformPaymentsRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading platform payment settings…</div>}><AdminPlatformPayments /></Suspense>;
+  if (isAdminOrdersRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading order support desk…</div>}><AdminOrderDesk /></Suspense>;
   if (isAdminRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading secure admin workspace…</div>}><AdminDashboard /></Suspense>;
   if (isAdminCommercialRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading plan management…</div>}><AdminCommercial /></Suspense>;
+  if (isSellerOrdersRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller orders…</div>}><SellerOrders /></Suspense>;
+  if (isCartRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Opening your cart…</div>}><CartPage /></Suspense>;
+  if (isCustomerOrdersRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading your orders…</div>}><CustomerOrders /></Suspense>;
   if (isSellerRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller workspace…</div>}><SellerDashboard /></Suspense>;
   if (isSellerStorefrontRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f6f4] text-sm text-[#777]">Opening independent store…</div>}><SellerStorefront /></Suspense>;
   const slide = slides[activeSlide];
@@ -173,6 +200,8 @@ export default function App() {
           <nav className="hidden items-center gap-6 text-[12px] font-semibold text-[#555] xl:flex"><a className="nav-link" href="#shop">Shop</a><a className="nav-link" href="#categories">Categories</a><a className="nav-link" href="#stores">Independent stores</a><a className="nav-link" href="/seller">Sell on Mercova</a><a className="nav-link" href="#about">Our story</a></nav>
           <label className="desktop-search hidden min-w-0 flex-1 items-center gap-2 rounded-full border border-black/10 bg-[#f8f8f8] px-4 py-2.5 transition focus-within:border-[#D71920] focus-within:bg-white lg:flex lg:max-w-[260px] xl:max-w-[300px]"><Icon name="search" className="h-4 w-4 shrink-0 text-[#888]" /><input value={search} onChange={(event) => { setSearch(event.target.value); setShowSaved(false); }} onKeyDown={(event) => { if (event.key === 'Enter') runSearch(); }} placeholder="Search products..." aria-label="Search the Mercova catalogue" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[#999]" />{search && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="text-xs font-bold text-[#D71920]">×</button>}</label>
           <div className="hidden items-center gap-3 lg:flex">
+            <a href="/cart" className="rounded-full border border-black/10 px-3 py-2 text-[11px] font-bold hover:border-[#D71920]">Bag ({cartCount})</a>
+            <a href="/orders" className="rounded-full border border-black/10 px-3 py-2 text-[11px] font-bold hover:border-[#D71920]">My orders</a>
             {accountEmail ? <div className="relative">
               <button type="button" onClick={openAccount} className="flex items-center gap-2 rounded-full border border-black/10 px-3 py-2 text-left text-[11px] font-bold hover:border-[#D71920]"><span className="grid h-7 w-7 place-items-center rounded-full bg-[#D71920] text-[11px] text-white">{accountEmail.slice(0, 1).toUpperCase()}</span><span className="max-w-[140px] truncate">{accountEmail}</span><span className="text-[#D71920]">⌄</span></button>
               {accountMenuOpen && <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border border-black/10 bg-white p-2 shadow-xl"><p className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in</p><p className="truncate px-3 pb-3 text-xs font-semibold">{accountEmail}</p>{isAdmin && <a href="/admin" className="block rounded-lg bg-red-50 px-3 py-2.5 text-xs font-bold text-[#D71920]">Open admin dashboard →</a>}{hasSellerRole && <a href="/seller" className="block rounded-lg px-3 py-2.5 text-xs font-bold text-[#D71920]">Open seller workspace →</a>}<button type="button" onClick={signOut} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-bold text-[#555] hover:bg-[#f5f5f5]">Sign out</button></div>}
@@ -180,7 +209,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2 lg:hidden"><button type="button" onClick={openAccount} aria-label={accountEmail ? 'Account menu' : 'Sign in'} className="grid h-10 w-10 place-items-center rounded-full bg-[#f6f6f6] text-[#333]"><Icon name="user" /></button><button type="button" onClick={() => setMobileMenuOpen((open) => !open)} aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'} className="grid h-10 w-10 place-items-center rounded-full bg-[#f6f6f6]"><Icon name={mobileMenuOpen ? 'close' : 'menu'} /></button></div>
         </div>
-        {mobileMenuOpen && <nav className="mobile-menu-panel grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-xl px-3 py-3" href="#shop" onClick={() => setMobileMenuOpen(false)}>Shop the edit</a><a className="rounded-xl px-3 py-3" href="#categories" onClick={() => setMobileMenuOpen(false)}>Explore categories</a><a className="rounded-xl px-3 py-3" href="/seller" onClick={() => setMobileMenuOpen(false)}>Seller workspace</a><a className="rounded-xl px-3 py-3" href="#about" onClick={() => setMobileMenuOpen(false)}>Our story</a>{isAdmin && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/admin">Open admin dashboard →</a>}{hasSellerRole && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/seller">Open seller workspace →</a>}{accountEmail && <><p className="px-3 pt-2 text-xs text-[#888]">{accountEmail}</p><button type="button" onClick={signOut} className="rounded-xl px-3 py-3 text-left">Sign out</button></>}{!accountEmail && <button type="button" onClick={() => { setMobileMenuOpen(false); setAuthOpen(true); }} className="rounded-xl bg-[#D71920] px-3 py-3 text-left font-bold text-white">Sign in / Create account</button>}</nav>}
+        {mobileMenuOpen && <nav className="mobile-menu-panel grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-xl px-3 py-3" href="/cart" onClick={() => setMobileMenuOpen(false)}>Shopping bag ({cartCount})</a><a className="rounded-xl px-3 py-3" href="/orders" onClick={() => setMobileMenuOpen(false)}>My orders</a><a className="rounded-xl px-3 py-3" href="#shop" onClick={() => setMobileMenuOpen(false)}>Shop the edit</a><a className="rounded-xl px-3 py-3" href="#categories" onClick={() => setMobileMenuOpen(false)}>Explore categories</a><a className="rounded-xl px-3 py-3" href="/seller" onClick={() => setMobileMenuOpen(false)}>Seller workspace</a><a className="rounded-xl px-3 py-3" href="#about" onClick={() => setMobileMenuOpen(false)}>Our story</a>{isAdmin && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/admin">Open admin dashboard →</a>}{hasSellerRole && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/seller">Open seller workspace →</a>}{accountEmail && <><p className="px-3 pt-2 text-xs text-[#888]">{accountEmail}</p><button type="button" onClick={signOut} className="rounded-xl px-3 py-3 text-left">Sign out</button></>}{!accountEmail && <button type="button" onClick={() => { setMobileMenuOpen(false); setAuthOpen(true); }} className="rounded-xl bg-[#D71920] px-3 py-3 text-left font-bold text-white">Sign in / Create account</button>}</nav>}
       </header>
 
       <main>
@@ -215,7 +244,7 @@ export default function App() {
           <div className="mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-10">
             <div className="flex items-end justify-between gap-4"><div><p className="text-[9px] font-extrabold tracking-[.22em] text-[#D71920]">{showSaved ? 'YOUR PERSONAL EDIT' : 'THE MERCOVA SELECTION'}</p><h2 className="mt-2 text-[clamp(1.8rem,5vw,3.3rem)] font-semibold leading-none tracking-[-.065em]">{showSaved ? 'Your saved finds' : 'Worth a closer look'}<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888] sm:text-sm">{showSaved ? 'The products you have saved for later.' : 'Discover live listings from Mercova sellers.'}</p></div><div className="hidden gap-2 sm:flex"><button type="button" onClick={() => scrollProducts('left')} aria-label="Scroll products left" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 bg-white transition hover:border-[#D71920] hover:text-[#D71920]"><Icon name="left" /></button><button type="button" onClick={() => scrollProducts('right')} aria-label="Scroll products right" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 bg-white transition hover:border-[#D71920] hover:text-[#D71920]"><Icon name="right" /></button></div></div>
             <div className="product-rail mt-6 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-4 sm:mt-9 sm:grid sm:grid-cols-3 sm:gap-5 sm:overflow-visible sm:pb-0 xl:grid-cols-5" ref={productRail}>
-              {visibleProducts.map((product) => <article key={product.id} className="product-card group w-[72vw] max-w-[290px] shrink-0 snap-start sm:w-auto sm:max-w-none"><div className="relative aspect-[.88] overflow-hidden rounded-[1.25rem] bg-[#eaeaea] sm:rounded-2xl"><img src={productImage(product)} alt={product.product_images?.[0]?.alt_text || product.name} loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-105" /><span className="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1.5 text-[8px] font-extrabold tracking-[.13em] text-[#D71920] backdrop-blur">MERCOVA FIND</span><button type="button" aria-label={(saved.includes(product.id) ? 'Remove ' + product.name + ' from saved items' : 'Save ' + product.name)} onClick={() => toggleSaved(product.id)} className={'absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full shadow-md transition ' + (saved.includes(product.id) ? 'bg-[#D71920] text-white' : 'bg-white/95 text-[#333] hover:bg-[#D71920] hover:text-white')}><Icon name="heart" className="h-4 w-4" /></button><div className="absolute bottom-3 left-3 rounded-full bg-black/35 px-3 py-1.5 text-[8px] font-bold text-white backdrop-blur">{(product.categories?.name || 'Marketplace').toUpperCase()}</div></div><div className="pt-3"><h3 className="text-xs font-extrabold leading-5 sm:text-sm">{product.name}</h3>{product.short_description && <p className="mt-1 line-clamp-2 text-[10px] leading-5 text-[#888]">{product.short_description}</p>}<div className="mt-2 flex items-center justify-between gap-2"><span className="text-sm font-black">{naira.format(Number(product.price))}</span>{product.stock_quantity === 0 ? <span className="text-[9px] font-bold text-[#b42318]">Out of stock</span> : product.stock_quantity !== null && product.stock_quantity <= 5 ? <span className="text-[9px] font-bold text-[#a15c00]">Only {product.stock_quantity} left</span> : <span className="text-[9px] text-[#aaa]">Available</span>}</div></div></article>)}
+              {visibleProducts.map((product) => <article key={product.id} className="product-card group w-[72vw] max-w-[290px] shrink-0 snap-start sm:w-auto sm:max-w-none"><div className="relative aspect-[.88] overflow-hidden rounded-[1.25rem] bg-[#eaeaea] sm:rounded-2xl"><img src={productImage(product)} alt={product.product_images?.[0]?.alt_text || product.name} loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-105" /><span className="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1.5 text-[8px] font-extrabold tracking-[.13em] text-[#D71920] backdrop-blur">MERCOVA FIND</span><button type="button" aria-label={(saved.includes(product.id) ? 'Remove ' + product.name + ' from saved items' : 'Save ' + product.name)} onClick={() => toggleSaved(product.id)} className={'absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full shadow-md transition ' + (saved.includes(product.id) ? 'bg-[#D71920] text-white' : 'bg-white/95 text-[#333] hover:bg-[#D71920] hover:text-white')}><Icon name="heart" className="h-4 w-4" /></button><div className="absolute bottom-3 left-3 rounded-full bg-black/35 px-3 py-1.5 text-[8px] font-bold text-white backdrop-blur">{(product.categories?.name || 'Marketplace').toUpperCase()}</div></div><div className="pt-3"><h3 className="text-xs font-extrabold leading-5 sm:text-sm">{product.name}</h3>{product.short_description && <p className="mt-1 line-clamp-2 text-[10px] leading-5 text-[#888]">{product.short_description}</p>}{productRatings[product.id] && <p className="mt-1 text-[10px] font-bold text-[#95621b]">★ {productRatings[product.id].average_rating.toFixed(1)} <span className="font-normal text-[#999]">({productRatings[product.id].review_count} reviews)</span></p>}<div className="mt-2 flex items-center justify-between gap-2"><span className="text-sm font-black">{naira.format(Number(product.price))}</span>{product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity <= 0 ? <span className="text-[9px] font-bold text-[#b42318]">Out of stock</span> : product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity <= 5 ? <span className="text-[9px] font-bold text-[#a15c00]">Only {product.stock_quantity - product.reserved_quantity} left</span> : <span className="text-[9px] text-[#aaa]">Available</span>}</div><button type="button" disabled={product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity <= 0} onClick={() => addProductToCart(product.id)} className="mt-3 w-full rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white transition hover:bg-[#b9141b] disabled:cursor-not-allowed disabled:bg-[#ddd] disabled:text-[#777]">Add to bag</button></div></article>)}
               {!catalogueLoading && visibleProducts.length === 0 && <div className="w-full rounded-2xl border border-dashed border-black/15 bg-white px-5 py-12 text-center sm:col-span-3 xl:col-span-5"><p className="text-sm font-bold">{showSaved ? 'Nothing saved yet.' : search || selectedCategory !== 'All' ? 'No matching products found.' : 'The catalogue is getting ready.'}</p><p className="mt-2 text-xs text-[#888]">{showSaved ? 'Tap the heart on an item to keep it here.' : search || selectedCategory !== 'All' ? 'Try another search or choose a different category.' : 'New products will appear as Mercova sellers publish their listings.'}</p><button type="button" onClick={() => { setShowSaved(false); setSearch(''); setSelectedCategory('All'); }} className="mt-4 rounded-full bg-[#D71920] px-5 py-2.5 text-xs font-bold text-white">Show all products</button></div>}
               {catalogueLoading && <div className="w-full rounded-2xl bg-white px-5 py-12 text-center text-xs text-[#888] sm:col-span-3 xl:col-span-5">Loading published products…</div>}
               {catalogueError && <div role="alert" className="w-full rounded-2xl bg-red-50 px-5 py-5 text-center text-xs text-red-700 sm:col-span-3 xl:col-span-5">{catalogueError}</div>}
@@ -238,9 +267,10 @@ export default function App() {
 
       <footer className="bg-[#171717] px-5 pb-9 pt-10 text-white sm:px-8 sm:pt-14 lg:px-10"><div className="mx-auto flex max-w-[1440px] flex-col justify-between gap-8 sm:flex-row sm:items-start"><div><Brand light /><p className="mt-3 text-xs text-white/45">Shop. Sell. Source. Grow.</p></div><div className="grid grid-cols-2 gap-x-12 gap-y-3 text-xs font-semibold text-white/65"><a href="#shop" className="hover:text-white">Shop</a><a href="#categories" className="hover:text-white">Categories</a><a href="/seller" className="hover:text-white">Sell on Mercova</a><a href="#about" className="hover:text-white">About us</a></div><div className="sm:text-right"><p className="text-xs font-bold">Discover more, every day.</p><p className="mt-2 text-[10px] text-white/40">© {new Date().getFullYear()} Mercova. All rights reserved.</p></div></div></footer>
 
-      <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 border-t border-black/[.07] bg-white/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur-xl lg:hidden" aria-label="Mobile navigation">
+      <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-black/[.07] bg-white/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur-xl lg:hidden" aria-label="Mobile navigation">
         <a href="#top" className="bottom-nav-item"><Icon name="home" /><span>Home</span></a>
         <a href="#categories" className="bottom-nav-item"><Icon name="grid" /><span>Explore</span></a>
+        <a href="/cart" className="bottom-nav-item relative"><span>🛍</span><span>Bag</span>{cartCount > 0 && <i className="nav-count">{cartCount}</i>}</a>
         <button type="button" onClick={() => { setShowSaved(true); setSelectedCategory('All'); setSearch(''); document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }} className="bottom-nav-item relative"><span className="relative"><Icon name="heart" />{saved.length > 0 && <i className="nav-count">{saved.length}</i>}</span><span>Saved</span></button>
         <button type="button" onClick={openAccount} className="bottom-nav-item"><Icon name="user" /><span>Account</span></button>
       </nav>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { addCartLine } from '../lib/cart';
 
 type Store = {
   id: string; owner_id: string; store_name: string; slug: string; description: string;
@@ -7,7 +8,7 @@ type Store = {
 };
 type Product = {
   id: string; name: string; slug: string; short_description: string | null;
-  price: number; currency: string; stock_quantity: number | null;
+  price: number; currency: string; stock_quantity: number | null; reserved_quantity: number;
   categories: { name: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
 };
@@ -27,6 +28,9 @@ export default function SellerStorefront() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [sellerRating, setSellerRating] = useState<{ average_rating: number; review_count: number } | null>(null);
+  const [productRatings, setProductRatings] = useState<Record<string, { average_rating: number; review_count: number }>>({});
+  const [cartMessage, setCartMessage] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -50,7 +54,7 @@ export default function SellerStorefront() {
       }
       setStore(storeData as Store);
       const { data: productData, error: productError } = await supabase.from('products')
-        .select('id,name,slug,short_description,price,currency,stock_quantity,categories(name),product_images(storage_path,alt_text,sort_order)')
+        .select('id,name,slug,short_description,price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order)')
         .eq('owner_id', storeData.owner_id)
         .eq('status', 'published')
         .eq('is_active', true)
@@ -58,7 +62,20 @@ export default function SellerStorefront() {
         .limit(120);
       if (!active) return;
       if (productError) setError(productError.message);
-      else setProducts((productData ?? []) as unknown as Product[]);
+      else {
+        const rows = (productData ?? []) as unknown as Product[];
+        setProducts(rows);
+        const [sellerRatingResult, productRatingResult] = await Promise.all([
+          supabase.from('seller_review_summaries').select('seller_id,average_rating,review_count').eq('seller_id', storeData.owner_id).maybeSingle(),
+          rows.length ? supabase.from('product_review_summaries').select('product_id,average_rating,review_count').in('product_id', rows.map((item) => item.id)) : Promise.resolve({ data: [], error: null }),
+        ]);
+        if (!sellerRatingResult.error && sellerRatingResult.data) {
+          setSellerRating({ average_rating: Number(sellerRatingResult.data.average_rating), review_count: Number(sellerRatingResult.data.review_count) });
+        }
+        if (!productRatingResult.error) {
+          setProductRatings(Object.fromEntries((productRatingResult.data ?? []).map((row) => [row.product_id, { average_rating: Number(row.average_rating), review_count: Number(row.review_count) }])));
+        }
+      }
       setLoading(false);
     }
     void loadStorefront();
@@ -68,6 +85,12 @@ export default function SellerStorefront() {
   const visibleProducts = useMemo(() => products.filter((product) =>
     (product.name + ' ' + (product.categories?.name ?? '') + ' ' + (product.short_description ?? '')).toLowerCase().includes(search.trim().toLowerCase())
   ), [products, search]);
+
+  function addToBag(productId: string) {
+    addCartLine(productId);
+    setCartMessage('Added to your bag.');
+    window.setTimeout(() => setCartMessage(''), 2200);
+  }
 
   if (loading) return <div className="grid min-h-screen place-items-center bg-[#f7f6f4] text-sm text-[#777]">Opening this seller’s store…</div>;
   if (!store) return (
@@ -81,7 +104,7 @@ export default function SellerStorefront() {
       <header className="border-b border-black/[.06] bg-white">
         <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-4 px-4 py-4 sm:px-8">
           <a href="/" className="text-sm font-black tracking-tight">MERCOVA <span className="font-normal text-[#999]">/ INDEPENDENT STORE</span></a>
-          <a href="/" className="rounded-full border border-black/10 px-4 py-2.5 text-[10px] font-bold transition hover:border-[#D71920] hover:text-[#D71920]">Back to marketplace ↗</a>
+          <div className="flex items-center gap-2"><a href="/cart" className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-bold text-white">Shopping bag ↗</a><a href="/" className="rounded-full border border-black/10 px-4 py-2.5 text-[10px] font-bold transition hover:border-[#D71920] hover:text-[#D71920]">Back to marketplace ↗</a></div>
         </div>
       </header>
 
@@ -96,25 +119,27 @@ export default function SellerStorefront() {
               <div><p className="text-[9px] font-bold tracking-[.2em] text-white/60">WELCOME TO</p><h1 className="mt-1 text-4xl font-black tracking-[-.07em] sm:text-6xl">{store.store_name}<span className="text-[#ff8e92]">.</span></h1></div>
             </div>
             {store.description && <p className="mt-4 max-w-2xl text-xs leading-6 text-white/75 sm:text-sm">{store.description}</p>}
-            {store.contact_phone && <p className="mt-3 text-[10px] font-semibold text-white/65">Store contact: {store.contact_phone}</p>}
+            {store.contact_phone && <p className="mt-3 text-[10px] font-semibold text-white/65">Store contact: {store.contact_phone}</p>}{sellerRating && <p className="mt-3 text-xs font-bold text-amber-200">★ {sellerRating.average_rating.toFixed(1)} <span className="font-normal text-white/65">· {sellerRating.review_count} verified buyer reviews</span></p>}
           </div>
         </section>
 
         <section className="mt-9 sm:mt-12">
           <div className="flex flex-wrap items-end justify-between gap-4">
-            <div><p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">THE STORE COLLECTION</p><h2 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">Products from {store.store_name}<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888]">{products.length} published {products.length === 1 ? 'product' : 'products'}</p></div>
+            <div><p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">THE STORE COLLECTION</p><h2 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">Products from {store.store_name}<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888]">{products.length} published {products.length === 1 ? 'product' : 'products'}</p>{sellerRating && <p className="mt-1 text-[10px] font-bold text-[#95621b]">★ {sellerRating.average_rating.toFixed(1)} · {sellerRating.review_count} verified seller reviews</p>}</div>
             <label className="flex w-full items-center gap-2 rounded-full border border-black/10 bg-white px-4 py-3 sm:max-w-[300px]"><span className="text-sm text-[#999]">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search this store" className="min-w-0 flex-1 bg-transparent text-xs outline-none" /></label>
           </div>
 
           {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{error}</p>}
-          {visibleProducts.length ? <div className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4">
+          {cartMessage && <p role="status" className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-xs font-bold text-green-800">{cartMessage}</p>}{visibleProducts.length ? <div className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4">
             {visibleProducts.map((product) => <article key={product.id} className="overflow-hidden rounded-2xl border border-black/[.05] bg-white p-2.5 shadow-[0_5px_24px_rgba(0,0,0,.025)] sm:p-3">
               <div className="aspect-[.88] overflow-hidden rounded-xl bg-[#eee]"><img src={imageFor(product)} alt={product.product_images?.[0]?.alt_text || product.name} loading="lazy" className="h-full w-full object-cover transition duration-500 hover:scale-105" /></div>
               <p className="mt-3 text-[8px] font-extrabold tracking-[.14em] text-[#D71920]">{product.categories?.name ?? 'PRODUCT'}</p>
               <h3 className="mt-1 line-clamp-2 text-xs font-extrabold leading-5 sm:text-sm">{product.name}</h3>
               {product.short_description && <p className="mt-1 line-clamp-2 text-[9px] leading-4 text-[#888]">{product.short_description}</p>}
               <p className="mt-3 text-sm font-black">{formatPrice(Number(product.price), product.currency)}</p>
-              {product.stock_quantity === 0 && <p className="mt-1 text-[9px] font-bold text-[#D71920]">Currently out of stock</p>}
+              {productRatings[product.id] && <p className="mt-1 text-[9px] font-bold text-[#95621b]">★ {productRatings[product.id].average_rating.toFixed(1)} · {productRatings[product.id].review_count} reviews</p>}
+              {product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity <= 0 && <p className="mt-1 text-[9px] font-bold text-[#D71920]">Currently out of stock</p>}
+              <button type="button" disabled={product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity <= 0} onClick={() => addToBag(product.id)} className="mt-3 w-full rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:cursor-not-allowed disabled:bg-[#ddd] disabled:text-[#777]">Add to bag</button>
             </article>)}
           </div> : <div className="mt-7 rounded-2xl border border-dashed border-black/15 bg-white p-10 text-center"><p className="text-sm font-bold">{search ? 'No matching products in this store.' : 'This store is getting ready.'}</p><p className="mt-2 text-xs text-[#888]">{search ? 'Try another product name or category.' : 'The seller has published the storefront but has not published any products yet.'}</p></div>}
         </section>
