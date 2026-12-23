@@ -54,7 +54,7 @@ export default function SellerDashboard() {
       .eq('owner_id', ownerId)
       .order('created_at', { ascending: false })
       .limit(100);
-    if (error) throw error;
+    if (error) { setProductError(error.message); return; }
     setProducts((data ?? []) as unknown as SellerProduct[]);
   }, []);
 
@@ -94,11 +94,10 @@ export default function SellerDashboard() {
       ]);
       if (categoryResult.error) setProductError(categoryResult.error.message);
       else setCategories((categoryResult.data ?? []) as Category[]);
-      if (productLoad instanceof Error) setProductError(productLoad.message);
-      if (!categoryId && categoryResult.data?.length) setCategoryId(categoryResult.data[0].id);
+      if (categoryResult.data?.length) setCategoryId((current) => current || categoryResult.data[0].id);
     }
     setLoading(false);
-  }, [categoryId, loadProducts]);
+  }, [loadProducts]);
 
   useEffect(() => {
     void loadWorkspace();
