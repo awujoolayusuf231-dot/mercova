@@ -77,3 +77,9 @@ Stripe webhook signatures are verified using the Stripe SDK against the raw requ
 - Failed recurring payments receive a five-day public storefront visibility grace period. New listing uploads are blocked while the subscription is past due. Paystack renewal events include `charge.success`, `invoice.payment_failed`, and `invoice.update`; each recurring successful charge is verified and added to payment history.
 - Payment records are idempotently stored by provider reference/event. Provider webhooks, not browser redirects, control subscription access.
 - Provider price changes invalidate the stored Paystack plan code so a new Paystack plan is created for the new amount at the next checkout.
+
+## Stripe account eligibility for a Nigerian business
+
+Stripe's global availability page lists Nigeria under its **Extended network**, which links to Paystack. This is not the same as a standard direct Stripe merchant account. Paystack confirms that an Africa-based business can use Paystack for local and international payments, including USD settlement. Its guidance says a business that wants to use a separate direct Stripe account for international payments generally needs a business registered in the US (for example through Stripe Atlas) or another Stripe-supported country, and must meet that country's tax, banking, verification and compliance requirements.
+
+The direct Stripe Checkout integration in Mercova therefore requires a valid Stripe account and secret key issued to an eligible merchant entity. Do not enter a Stripe key obtained for another person or an entity that does not legally own the Mercova subscription revenue. If Mercova remains a Nigeria-only business, use Paystack for both local and international customers until a separately eligible Stripe entity is established.
