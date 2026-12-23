@@ -175,7 +175,7 @@ export default function CustomerOrders() {
 
   useEffect(() => { void loadOrders(); }, [loadOrders]);
 
-  async function runAction(orderId: string, action: () => Promise<{ error: { message: string } | null }>) {
+  async function runAction(orderId: string, action: () => PromiseLike<{ error: { message: string } | null }>) {
     setBusyId(orderId);
     setError('');
     const result = await action();
