@@ -212,15 +212,19 @@ async function activatePayment(payment: any, details: {
 async function verifyPaystackSignature(raw: string, req: Request) {
   const modern = req.headers.get("Paystack-Signature");
   if (modern) {
-    const secret = Deno.env.get("PAYSTACK_WEBHOOK_SECRET");
-    if (!secret) throw new Error("PAYSTACK_WEBHOOK_SECRET is not configured.");
+    const secrets = (Deno.env.get("PAYSTACK_WEBHOOK_SECRET") ?? "").split("|").map((value) => value.trim()).filter(Boolean);
+    if (!secrets.length) throw new Error("PAYSTACK_WEBHOOK_SECRET is not configured.");
     const fields = modern.split(",");
     const timestamp = fields.find((x) => x.trim().startsWith("t="))?.trim().slice(2);
     const signatures = fields.filter((x) => x.trim().startsWith("v1=")).map((x) => x.trim().slice(3).split(":").at(-1) ?? "");
     const seconds = Number(timestamp);
     if (!timestamp || !Number.isFinite(seconds) || Math.abs(Date.now() / 1000 - seconds) > 300) return false;
-    const expected = await hmacSha512(secret, timestamp + "." + raw);
-    return signatures.some((signature) => safeEqual(expected, hexBytes(signature)));
+    const received = signatures.map(hexBytes).filter((value) => value.length === 64);
+    for (const secret of secrets) {
+      const expected = await hmacSha512(secret, timestamp + "." + raw);
+      if (received.some((signature) => safeEqual(expected, signature))) return true;
+    }
+    return false;
   }
   const legacy = req.headers.get("x-paystack-signature");
   const secret = Deno.env.get("PAYSTACK_SECRET_KEY");
