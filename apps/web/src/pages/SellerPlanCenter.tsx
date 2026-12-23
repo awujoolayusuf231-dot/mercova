@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 type Plan = {
@@ -50,8 +50,7 @@ export default function SellerPlanCenter({ ownerId, listingCount }: SellerPlanCe
   const limit = currentPlan?.max_products ?? null;
   const atLimit = limit !== null && listingCount >= limit;
 
-  async function requestUpgrade(event: FormEvent<HTMLFormElement>, plan: Plan) {
-    event.preventDefault();
+  async function requestUpgrade(plan: Plan) {
     setError('');
     setNotice('');
     if (plan.slug === 'freemium' || plan.id === currentPlan?.id) return;
@@ -107,7 +106,7 @@ export default function SellerPlanCenter({ ownerId, listingCount }: SellerPlanCe
               <p className="mt-2 min-h-[44px] text-xs leading-5 text-[#777]">{plan.description}</p>
               <p className="mt-4 rounded-xl bg-[#f7f7f7] px-3 py-3 text-xs font-extrabold">{plan.max_products === null ? 'Unlimited product listings' : 'Up to ' + plan.max_products + ' product listings'}</p>
               <ul className="mt-4 flex-1 space-y-2">{features.map((feature) => <li key={feature} className="flex gap-2 text-[10px] leading-5 text-[#666]"><span className="font-black text-[#D71920]">✓</span>{feature}</li>)}</ul>
-              <button disabled={isCurrent || isFreemium || plan.monthly_price === null || Boolean(pending) || Boolean(busyPlan)} onClick={(event) => { const form = event.currentTarget.closest('form'); if (form) void requestUpgrade({ preventDefault: () => {} } as FormEvent<HTMLFormElement>, plan); }} type="button" className={'mt-5 w-full rounded-full px-4 py-3 text-[10px] font-extrabold disabled:cursor-not-allowed disabled:opacity-45 ' + (isCurrent ? 'bg-[#f2f2f2] text-[#777]' : 'bg-[#D71920] text-white hover:bg-[#b9141b]')}>{isCurrent ? 'Your current plan' : isFreemium ? 'Included by default' : plan.monthly_price === null ? 'Price not published yet' : pending ? 'Request under review' : busyPlan === plan.id ? 'Sending…' : 'Request upgrade'}</button>
+              <button disabled={isCurrent || isFreemium || plan.monthly_price === null || Boolean(pending) || Boolean(busyPlan)} onClick={() => { void requestUpgrade(plan); }} type="button" className={'mt-5 w-full rounded-full px-4 py-3 text-[10px] font-extrabold disabled:cursor-not-allowed disabled:opacity-45 ' + (isCurrent ? 'bg-[#f2f2f2] text-[#777]' : 'bg-[#D71920] text-white hover:bg-[#b9141b]')}>{isCurrent ? 'Your current plan' : isFreemium ? 'Included by default' : plan.monthly_price === null ? 'Price not published yet' : pending ? 'Request under review' : busyPlan === plan.id ? 'Sending…' : 'Request upgrade'}</button>
             </article>;
           })}
         </div>
