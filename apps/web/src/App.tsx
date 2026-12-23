@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import AuthDialog from './components/AuthDialog';
 import { supabase } from './lib/supabase';
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const AdminCommercial = lazy(() => import('./pages/AdminCommercial'));
 const SellerDashboard = lazy(() => import('./pages/SellerDashboard'));
 const SellerStorefront = lazy(() => import('./pages/SellerStorefront'));
 
@@ -83,6 +84,7 @@ export default function App() {
   const productRail = useRef<HTMLDivElement>(null);
   const currentPath = window.location.pathname.replace(/\/+$/, '');
   const isAdminRoute = currentPath === '/admin';
+  const isAdminCommercialRoute = currentPath === '/admin/commercial';
   const isSellerRoute = currentPath === '/seller' || currentPath === '/supplier';
   const isSellerStorefrontRoute = /^\/store\/[^/]+$/.test(currentPath);
 
@@ -157,6 +159,7 @@ export default function App() {
   function runSearch() { document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }
 
   if (isAdminRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading secure admin workspace…</div>}><AdminDashboard /></Suspense>;
+  if (isAdminCommercialRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading plan management…</div>}><AdminCommercial /></Suspense>;
   if (isSellerRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller workspace…</div>}><SellerDashboard /></Suspense>;
   if (isSellerStorefrontRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f6f4] text-sm text-[#777]">Opening independent store…</div>}><SellerStorefront /></Suspense>;
   const slide = slides[activeSlide];
