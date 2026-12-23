@@ -2,10 +2,13 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import AuthDialog from './components/AuthDialog';
 import { supabase } from './lib/supabase';
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const AdminCommercial = lazy(() => import('./pages/AdminCommercial'));
 const SellerDashboard = lazy(() => import('./pages/SellerDashboard'));
+const SellerStorefront = lazy(() => import('./pages/SellerStorefront'));
 
 type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left' | 'right' | 'home' | 'grid' | 'sparkle';
 type Category = { id: string; name: string; slug: string; image_url: string | null };
+type FeaturedStore = { id: string; store_name: string; slug: string; description: string; logo_url: string | null; banner_url: string | null };
 type Product = {
   id: string; name: string; slug: string; short_description: string | null; description: string | null;
   price: number; compare_at_price: number | null; currency: string; stock_quantity: number | null;
@@ -77,10 +80,13 @@ export default function App() {
   const [catalogueProducts, setCatalogueProducts] = useState<Product[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
   const [catalogueError, setCatalogueError] = useState('');
+  const [featuredStores, setFeaturedStores] = useState<FeaturedStore[]>([]);
   const productRail = useRef<HTMLDivElement>(null);
   const currentPath = window.location.pathname.replace(/\/+$/, '');
   const isAdminRoute = currentPath === '/admin';
+  const isAdminCommercialRoute = currentPath === '/admin/commercial';
   const isSellerRoute = currentPath === '/seller' || currentPath === '/supplier';
+  const isSellerStorefrontRoute = /^\/store\/[^/]+$/.test(currentPath);
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -108,11 +114,13 @@ export default function App() {
   useEffect(() => {
     let active = true;
     async function loadCatalogue() {
+      if (isSellerStorefrontRoute) return;
       setCatalogueLoading(true);
       setCatalogueError('');
-      const [categoryResult, productResult] = await Promise.all([
+      const [categoryResult, productResult, storesResult] = await Promise.all([
         supabase.from('categories').select('id,name,slug,image_url').eq('is_active', true).order('sort_order', { ascending: true }),
         supabase.from('products').select('id,name,slug,short_description,description,price,compare_at_price,currency,stock_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)').eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).limit(60),
+        supabase.from('seller_stores').select('id,store_name,slug,description,logo_url,banner_url').eq('status', 'published').eq('is_featured', true).order('featured_order', { ascending: true }).limit(8),
       ]);
       if (!active) return;
       if (categoryResult.error || productResult.error) setCatalogueError(categoryResult.error?.message ?? productResult.error?.message ?? 'We could not load the catalogue.');
@@ -120,6 +128,7 @@ export default function App() {
         setCatalogueCategories((categoryResult.data ?? []) as Category[]);
         setCatalogueProducts((productResult.data ?? []) as unknown as Product[]);
       }
+      if (!storesResult.error) setFeaturedStores((storesResult.data ?? []) as FeaturedStore[]);
       setCatalogueLoading(false);
     }
     void loadCatalogue();
@@ -150,7 +159,9 @@ export default function App() {
   function runSearch() { document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }
 
   if (isAdminRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading secure admin workspace…</div>}><AdminDashboard /></Suspense>;
+  if (isAdminCommercialRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading plan management…</div>}><AdminCommercial /></Suspense>;
   if (isSellerRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller workspace…</div>}><SellerDashboard /></Suspense>;
+  if (isSellerStorefrontRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f6f4] text-sm text-[#777]">Opening independent store…</div>}><SellerStorefront /></Suspense>;
   const slide = slides[activeSlide];
 
   return (
@@ -159,7 +170,7 @@ export default function App() {
       <header className="site-header sticky top-0 z-[60] border-b border-black/[0.06] bg-white/95 backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-7 lg:px-8 lg:py-4">
           <Brand />
-          <nav className="hidden items-center gap-6 text-[12px] font-semibold text-[#555] xl:flex"><a className="nav-link" href="#shop">Shop</a><a className="nav-link" href="#categories">Categories</a><a className="nav-link" href="/seller">Sell on Mercova</a><a className="nav-link" href="#about">Our story</a></nav>
+          <nav className="hidden items-center gap-6 text-[12px] font-semibold text-[#555] xl:flex"><a className="nav-link" href="#shop">Shop</a><a className="nav-link" href="#categories">Categories</a><a className="nav-link" href="#stores">Independent stores</a><a className="nav-link" href="/seller">Sell on Mercova</a><a className="nav-link" href="#about">Our story</a></nav>
           <label className="desktop-search hidden min-w-0 flex-1 items-center gap-2 rounded-full border border-black/10 bg-[#f8f8f8] px-4 py-2.5 transition focus-within:border-[#D71920] focus-within:bg-white lg:flex lg:max-w-[260px] xl:max-w-[300px]"><Icon name="search" className="h-4 w-4 shrink-0 text-[#888]" /><input value={search} onChange={(event) => { setSearch(event.target.value); setShowSaved(false); }} onKeyDown={(event) => { if (event.key === 'Enter') runSearch(); }} placeholder="Search products..." aria-label="Search the Mercova catalogue" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[#999]" />{search && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="text-xs font-bold text-[#D71920]">×</button>}</label>
           <div className="hidden items-center gap-3 lg:flex">
             {accountEmail ? <div className="relative">
@@ -212,6 +223,11 @@ export default function App() {
             <p className="mt-2 text-center text-[9px] text-[#aaa]">Only live, published listings from Mercova sellers appear here.</p>
           </div>
         </section>
+
+        {featuredStores.length > 0 && <section id="stores" className="reveal-on-scroll mx-auto max-w-[1440px] px-4 py-10 sm:px-7 sm:py-16 lg:px-10 lg:py-20">
+          <div className="flex items-end justify-between gap-3"><div><p className="text-[9px] font-extrabold tracking-[.22em] text-[#D71920]">MEET OUR SELLERS</p><h2 className="mt-2 text-[clamp(1.9rem,5vw,3.4rem)] font-semibold tracking-[-.065em]">Independent stores<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888] sm:text-sm">Explore a seller’s own space, collection and story.</p></div><span className="hidden text-[10px] font-bold tracking-wider text-[#999] sm:block">FEATURED ON MERCOVA</span></div>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{featuredStores.map((store) => <a href={'/store/' + store.slug} key={store.id} className="group overflow-hidden rounded-2xl border border-black/[.06] bg-white transition duration-300 hover:-translate-y-1 hover:shadow-xl"><div className="relative h-36 overflow-hidden bg-[#eee] sm:h-40">{store.banner_url ? <img src={store.banner_url} alt="" loading="lazy" className="h-full w-full object-cover transition duration-700 group-hover:scale-105" /> : <div className="h-full w-full bg-[radial-gradient(circle_at_80%_20%,rgba(215,25,32,.22),transparent_36%),linear-gradient(135deg,#24201f,#dedad7)]" />}<div className="absolute inset-0 bg-gradient-to-t from-black/45 to-transparent" /><span className="absolute bottom-3 left-4 rounded-full border border-white/30 bg-black/25 px-3 py-1.5 text-[8px] font-extrabold tracking-[.15em] text-white backdrop-blur">INDEPENDENT STORE</span></div><div className="flex items-center gap-3 p-4">{store.logo_url ? <img src={store.logo_url} alt="" loading="lazy" className="h-11 w-11 rounded-xl border border-black/5 bg-white object-cover" /> : <span className="grid h-11 w-11 place-items-center rounded-xl bg-red-50 text-base font-black text-[#D71920]">{store.store_name.slice(0,1).toUpperCase()}</span>}<div className="min-w-0 flex-1"><h3 className="truncate text-sm font-extrabold">{store.store_name}</h3><p className="mt-1 line-clamp-2 text-[10px] leading-4 text-[#888]">{store.description || 'Discover this independent Mercova seller.'}</p></div><Icon name="right" className="h-4 w-4 shrink-0 text-[#D71920] transition group-hover:translate-x-1" /></div></a>)}</div>
+        </section>}
 
         <section id="sellers" className="reveal-on-scroll mx-auto max-w-[1440px] px-4 py-10 sm:px-7 sm:py-16 lg:px-10 lg:py-24">
           <div className="story-panel relative overflow-hidden rounded-[1.7rem] bg-[#1c1a1a] text-white"><div className="absolute inset-0 opacity-45"><img src="https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=1600&q=85" alt="" loading="lazy" className="h-full w-full object-cover" /></div><div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/65 to-black/20" /><div className="relative z-10 max-w-2xl px-6 py-12 sm:px-12 sm:py-16 lg:px-16 lg:py-20"><p className="text-[9px] font-extrabold tracking-[.22em] text-[#ff9296]">YOUR BUSINESS BELONGS HERE</p><h2 className="mt-4 text-[clamp(2.2rem,7vw,4.8rem)] font-semibold leading-[.98] tracking-[-.07em]">Your products deserve a bigger <span className="font-serif italic text-[#ff9296]">stage.</span></h2><p className="mt-5 max-w-xl text-xs leading-6 text-white/70 sm:text-sm sm:leading-7">Bring your business to a marketplace made for independent sellers and growing brands. Build your presence and connect with new customers.</p><div className="mt-7 flex flex-wrap gap-3"><a href="/seller" className="rounded-full bg-[#D71920] px-6 py-3.5 text-xs font-extrabold text-white transition hover:-translate-y-1 hover:bg-[#b9141b]">Open seller workspace <Icon name="arrow" className="ml-2 inline h-4 w-4" /></a><a href="#about" className="rounded-full border border-white/35 px-6 py-3.5 text-xs font-bold text-white transition hover:bg-white hover:text-black">Why Mercova?</a></div></div><div className="absolute bottom-7 right-7 hidden rounded-2xl border border-white/20 bg-black/20 p-5 backdrop-blur-xl sm:block"><Icon name="sparkle" className="h-7 w-7 text-[#ff9296]" /><p className="mt-3 text-xs font-bold">Built for the next<br />generation of commerce.</p></div></div>
