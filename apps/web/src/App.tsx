@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import AuthDialog from './components/AuthDialog';
 
 const slides = [
   {
@@ -52,6 +53,7 @@ function Brand() {
 export default function App() {
   const [active, setActive] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
   useEffect(() => {
     const timer = window.setInterval(() => setActive((current) => (current + 1) % slides.length), 6500);
     return () => window.clearInterval(timer);
@@ -67,10 +69,10 @@ export default function App() {
           <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#555] lg:flex">
             <a className="nav-link" href="#shop">Shop</a><a className="nav-link" href="#categories">Categories</a><a className="nav-link" href="#sellers">For sellers</a><a className="nav-link" href="#about">Our story</a>
           </nav>
-          <div className="hidden items-center gap-3 lg:flex"><a href="#signin" className="px-4 py-3 text-[13px] font-bold transition hover:text-[#D71920]">Sign in</a><a href="#join" className="rounded-full bg-[#D71920] px-6 py-3 text-[13px] font-bold text-white shadow-lg shadow-red-700/15 transition hover:-translate-y-0.5 hover:bg-[#b9141b]">Create account</a></div>
+          <div className="hidden items-center gap-3 lg:flex"><button type="button" onClick={() => setAuthOpen(true)} className="px-4 py-3 text-[13px] font-bold transition hover:text-[#D71920]">Sign in</button><button type="button" onClick={() => setAuthOpen(true)} className="rounded-full bg-[#D71920] px-6 py-3 text-[13px] font-bold text-white shadow-lg shadow-red-700/15 transition hover:-translate-y-0.5 hover:bg-[#b9141b]">Create account</button></div>
           <button onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle navigation" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 lg:hidden"><span className="text-xl">{menuOpen ? '×' : '☰'}</span></button>
         </div>
-        {menuOpen && <nav className="grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-lg px-3 py-3" href="#shop" onClick={() => setMenuOpen(false)}>Shop</a><a className="rounded-lg px-3 py-3" href="#categories" onClick={() => setMenuOpen(false)}>Categories</a><a className="rounded-lg px-3 py-3" href="#sellers" onClick={() => setMenuOpen(false)}>For sellers</a><a className="rounded-lg px-3 py-3" href="#signin" onClick={() => setMenuOpen(false)}>Sign in / Create account</a></nav>}
+        {menuOpen && <nav className="grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-lg px-3 py-3" href="#shop" onClick={() => setMenuOpen(false)}>Shop</a><a className="rounded-lg px-3 py-3" href="#categories" onClick={() => setMenuOpen(false)}>Categories</a><a className="rounded-lg px-3 py-3" href="#sellers" onClick={() => setMenuOpen(false)}>For sellers</a><button type="button" className="rounded-lg px-3 py-3 text-left" onClick={() => { setMenuOpen(false); setAuthOpen(true); }}>Sign in / Create account</button></nav>}
       </header>
 
       <main>
