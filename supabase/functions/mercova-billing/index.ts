@@ -7,7 +7,7 @@ const SITE_URL = (Deno.env.get("MERCOVA_SITE_URL") ?? "https://mercova-omega.ver
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 const cors = {
   "Access-Control-Allow-Origin": SITE_URL,
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, stripe-signature, paystack-signature, x-paystack-signature",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, stripe-signature, paystack-signature, x-paystack-signature, x-mercova-action",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Content-Type": "application/json",
 };
@@ -107,6 +107,11 @@ async function startCheckout(req: Request) {
     return fail("Your current catalogue has " + (count ?? 0) + " listings. Archive listings until you are within this plan's " + plan.max_products + "-listing allowance before upgrading.", 409);
   }
 
+  const { data: pendingPayment } = await supabase.from("billing_payments").select("checkout_url,reference")
+    .eq("owner_id", user.id).eq("plan_id", plan.id).eq("provider", provider).eq("status", "pending")
+    .gt("created_at", new Date(Date.now() - 10 * 60 * 1000).toISOString()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (pendingPayment?.checkout_url) return json({ url: pendingPayment.checkout_url, provider, reference: pendingPayment.reference });
+
   const reference = "MERCOVA-" + crypto.randomUUID().replaceAll("-", "").toUpperCase();
   const { data: payment, error: paymentError } = await supabase.from("billing_payments").insert({
     owner_id: user.id, plan_id: plan.id, provider_price_id: price.id, provider,
@@ -164,7 +169,7 @@ async function startCheckout(req: Request) {
       cancel_url: SITE_URL + "/seller?billing=cancelled",
       metadata: { owner_id: user.id, plan_id: plan.id, payment_id: payment.id, reference },
       subscription_data: { metadata: { owner_id: user.id, plan_id: plan.id, payment_id: payment.id, reference } },
-    });
+    }, { idempotencyKey: reference });
     await supabase.from("billing_payments").update({ provider_checkout_id: session.id, checkout_url: session.url }).eq("id", payment.id);
     if (!session.url) throw new Error("Stripe did not return a checkout URL.");
     return json({ url: session.url, provider, reference });
@@ -379,6 +384,26 @@ async function handleStripeEvent(event: any) {
     const subscriptionId = object.subscription ?? object.parent?.subscription_details?.subscription;
     if (subscriptionId) {
       await syncStripeSubscription(stripe, String(subscriptionId), object.metadata?.payment_id ?? null);
+      if (event.type === "invoice.paid" && object.billing_reason === "subscription_cycle") {
+        const { data: providerSub } = await supabase.from("billing_provider_subscriptions").select("owner_id,plan_id")
+          .eq("provider", "stripe").eq("external_subscription_id", String(subscriptionId)).maybeSingle();
+        if (providerSub && Number(object.amount_paid ?? 0) > 0) {
+          const currency = String(object.currency ?? "").toUpperCase();
+          const { data: price } = await supabase.from("subscription_provider_prices").select("id")
+            .eq("provider", "stripe").eq("plan_id", providerSub.plan_id).eq("currency", currency).maybeSingle();
+          if (price) {
+            const linePeriod = object.lines?.data?.[0]?.period ?? {};
+            await supabase.from("billing_payments").upsert({
+              owner_id: providerSub.owner_id, plan_id: providerSub.plan_id, provider_price_id: price.id,
+              provider: "stripe", currency, amount_minor: Number(object.amount_paid), status: "succeeded",
+              reference: "STRIPE-" + String(object.id), provider_transaction_id: String(object.payment_intent ?? ""),
+              provider_subscription_id: String(subscriptionId),
+              paid_at: toIso(object.status_transitions?.paid_at) ?? new Date().toISOString(),
+              period_start: toIso(linePeriod.start), period_end: toIso(linePeriod.end),
+            }, { onConflict: "provider,reference", ignoreDuplicates: true });
+          }
+        }
+      }
       if (event.type === "invoice.payment_failed") {
         const { data: existing } = await supabase.from("billing_provider_subscriptions").select("owner_id")
           .eq("provider", "stripe").eq("external_subscription_id", String(subscriptionId)).maybeSingle();
