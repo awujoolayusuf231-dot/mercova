@@ -112,7 +112,7 @@ export default function SellerOrders() {
   }
 
   async function respondPayment(order: SellerOrder, confirm: boolean) {
-    await run(order.id, () => supabase.rpc('respond_marketplace_payment', {
+    await run(order.id, async () => await supabase.rpc('respond_marketplace_payment', {
       p_order_id: order.id,
       p_confirm: confirm,
       p_note: confirm ? 'Seller confirmed receipt of the buyer payment.' : 'Seller could not verify the reported payment. Please contact the seller.',
@@ -120,7 +120,7 @@ export default function SellerOrders() {
   }
 
   async function startProcessing(order: SellerOrder) {
-    await run(order.id, () => supabase.rpc('advance_marketplace_order', {
+    await run(order.id, async () => await supabase.rpc('advance_marketplace_order', {
       p_order_id: order.id, p_action: 'start_processing', p_note: 'Seller started preparing the order.',
     }));
   }
@@ -128,7 +128,7 @@ export default function SellerOrders() {
   async function shipOrder(event: FormEvent<HTMLFormElement>, order: SellerOrder) {
     event.preventDefault();
     const form = shipping[order.id] ?? { carrier: '', tracking: '', url: '', note: '' };
-    await run(order.id, () => supabase.rpc('advance_marketplace_order', {
+    await run(order.id, async () => await supabase.rpc('advance_marketplace_order', {
       p_order_id: order.id,
       p_action: 'mark_shipped',
       p_tracking_carrier: form.carrier.trim(),
@@ -139,14 +139,14 @@ export default function SellerOrders() {
   }
 
   async function markDelivered(order: SellerOrder) {
-    await run(order.id, () => supabase.rpc('advance_marketplace_order', {
+    await run(order.id, async () => await supabase.rpc('advance_marketplace_order', {
       p_order_id: order.id, p_action: 'mark_delivered', p_note: 'Seller marked the order as delivered.',
     }));
   }
 
   async function cancelOrder(event: FormEvent<HTMLFormElement>, order: SellerOrder) {
     event.preventDefault();
-    await run(order.id, () => supabase.rpc('cancel_marketplace_order', {
+    await run(order.id, async () => await supabase.rpc('cancel_marketplace_order', {
       p_order_id: order.id,
       p_reason: cancelReasons[order.id]?.trim() || 'Seller cancelled before dispatch.',
     }));
@@ -154,7 +154,7 @@ export default function SellerOrders() {
 
   async function confirmRefund(event: FormEvent<HTMLFormElement>, order: SellerOrder) {
     event.preventDefault();
-    await run(order.id, () => supabase.rpc('confirm_marketplace_refund', {
+    await run(order.id, async () => await supabase.rpc('confirm_marketplace_refund', {
       p_order_id: order.id,
       p_refund_reference: refundReferences[order.id]?.trim() || '',
       p_note: 'Seller confirmed the direct refund to the customer.',
