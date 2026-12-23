@@ -249,6 +249,27 @@ async function updatePaystackSubscription(event: any) {
     current_period_end: periodEnd ? new Date(periodEnd).toISOString() : existing.current_period_end,
     cancel_at_period_end: event.event === "subscription.not_renew" || existing.cancel_at_period_end,
   }).eq("owner_id", existing.owner_id);
+
+  if (event.event === "invoice.payment_success" || event.event === "invoice.payment_failed") {
+    const currency = String(data.currency ?? data.plan?.currency ?? "").toUpperCase();
+    const { data: price } = await supabase.from("subscription_provider_prices").select("id")
+      .eq("provider", "paystack").eq("plan_id", existing.plan_id).eq("currency", currency).maybeSingle();
+    const amount = Number(data.amount ?? data.invoice?.amount ?? 0);
+    if (price && amount > 0) {
+      const invoiceReference = String(data.invoice_code ?? data.id ?? await sha256(JSON.stringify(event)));
+      await supabase.from("billing_payments").upsert({
+        owner_id: existing.owner_id, plan_id: existing.plan_id, provider_price_id: price.id,
+        provider: "paystack", currency, amount_minor: amount,
+        status: failed ? "failed" : "succeeded",
+        reference: "PAYSTACK-" + invoiceReference,
+        provider_transaction_id: String(data.transaction?.id ?? data.transaction_id ?? ""),
+        provider_subscription_id: String(code),
+        paid_at: failed ? null : (data.paid_at ? new Date(data.paid_at).toISOString() : new Date().toISOString()),
+        period_start: data.period_start ? new Date(data.period_start).toISOString() : existing.current_period_start,
+        period_end: periodEnd ? new Date(periodEnd).toISOString() : existing.current_period_end,
+      }, { onConflict: "provider,reference", ignoreDuplicates: true });
+    }
+  }
 }
 
 async function handlePaystackEvent(event: any) {
