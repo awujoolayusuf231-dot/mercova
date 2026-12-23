@@ -1,0 +1,323 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import AuthDialog from '../components/AuthDialog';
+import { supabase } from '../lib/supabase';
+
+type SellerRole = 'vendor' | 'supplier';
+type Category = { id: string; name: string };
+type SellerProduct = { id: string; name: string; price: number; stock_quantity: number | null; status: string; created_at: string; categories: { name: string } | null };
+type RoleApplication = { id: string; requested_role: SellerRole; business_name: string; status: string; created_at: string; admin_note?: string | null };
+
+const money = (amount: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(amount);
+const statusLabels: Record<string, string> = {
+  draft: 'Draft',
+  pending_review: 'Awaiting review',
+  published: 'Published',
+  rejected: 'Needs changes',
+  archived: 'Archived',
+};
+
+export default function SellerDashboard() {
+  const [loading, setLoading] = useState(true);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<SellerRole | null>(null);
+  const [application, setApplication] = useState<RoleApplication | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [products, setProducts] = useState<SellerProduct[]>([]);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [section, setSection] = useState<'overview' | 'products' | 'add'>('overview');
+  const [applicationRole, setApplicationRole] = useState<SellerRole>('vendor');
+  const [businessName, setBusinessName] = useState('');
+  const [businessDescription, setBusinessDescription] = useState('');
+  const [phone, setPhone] = useState('');
+  const [appBusy, setAppBusy] = useState(false);
+  const [appError, setAppError] = useState('');
+  const [appNotice, setAppNotice] = useState('');
+  const [productName, setProductName] = useState('');
+  const [sku, setSku] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [price, setPrice] = useState('');
+  const [compareAtPrice, setCompareAtPrice] = useState('');
+  const [stock, setStock] = useState('');
+  const [shortDescription, setShortDescription] = useState('');
+  const [description, setDescription] = useState('');
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [productBusy, setProductBusy] = useState(false);
+  const [productError, setProductError] = useState('');
+  const [productNotice, setProductNotice] = useState('');
+  const photoInput = useRef<HTMLInputElement>(null);
+
+  const loadProducts = useCallback(async (ownerId: string) => {
+    const { data, error } = await supabase
+      .from('products')
+      .select('id,name,price,stock_quantity,status,created_at,categories(name)')
+      .eq('owner_id', ownerId)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error) { setProductError(error.message); return; }
+    setProducts((data ?? []) as unknown as SellerProduct[]);
+  }, []);
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData.user) {
+      setUserId(null);
+      setEmail('');
+      setRole(null);
+      setApplication(null);
+      setProducts([]);
+      setLoading(false);
+      return;
+    }
+
+    const user = authData.user;
+    setUserId(user.id);
+    setEmail(user.email ?? '');
+    const [roleResult, applicationResult] = await Promise.all([
+      supabase.from('user_roles').select('role').eq('user_id', user.id).eq('status', 'active').in('role', ['vendor', 'supplier']),
+      supabase.from('role_applications').select('id,requested_role,business_name,status,created_at,admin_note').eq('user_id', user.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    if (roleResult.error) {
+      setAppError(roleResult.error.message);
+      setLoading(false);
+      return;
+    }
+    const activeRole = roleResult.data?.find((item) => item.role === 'vendor' || item.role === 'supplier')?.role as SellerRole | undefined;
+    setRole(activeRole ?? null);
+    setApplication((applicationResult.data as RoleApplication | null) ?? null);
+
+    if (activeRole) {
+      const [categoryResult] = await Promise.all([
+        supabase.from('categories').select('id,name').eq('is_active', true).order('sort_order', { ascending: true }),
+        loadProducts(user.id),
+      ]);
+      if (categoryResult.error) setProductError(categoryResult.error.message);
+      else setCategories((categoryResult.data ?? []) as Category[]);
+      const firstCategoryId = categoryResult.data?.[0]?.id;
+      if (firstCategoryId) setCategoryId((current) => current || firstCategoryId);
+    }
+    setLoading(false);
+  }, [loadProducts]);
+
+  useEffect(() => {
+    void loadWorkspace();
+    const { data: listener } = supabase.auth.onAuthStateChange(() => {
+      window.setTimeout(() => { void loadWorkspace(); }, 0);
+    });
+    return () => listener.subscription.unsubscribe();
+  }, [loadWorkspace]);
+
+  async function submitApplication(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAppError('');
+    setAppNotice('');
+    if (!userId) { setAuthOpen(true); return; }
+    setAppBusy(true);
+    const { data, error } = await supabase.from('role_applications').insert({
+      user_id: userId,
+      requested_role: applicationRole,
+      business_name: businessName.trim(),
+      business_description: businessDescription.trim() || null,
+      contact_phone: phone.trim() || null,
+      status: 'pending',
+    }).select('id,requested_role,business_name,status,created_at,admin_note').single();
+    if (error) setAppError(error.message);
+    else {
+      setApplication(data as RoleApplication);
+      setAppNotice('Your application has been submitted. Mercova will review it before seller tools are unlocked.');
+      setBusinessName('');
+      setBusinessDescription('');
+      setPhone('');
+    }
+    setAppBusy(false);
+  }
+
+  function choosePhotos(event: ChangeEvent<HTMLInputElement>) {
+    setProductError('');
+    const files = Array.from(event.target.files ?? []);
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+    if (files.length > 5) {
+      setProductError('Please choose no more than five product images.');
+      event.target.value = '';
+      setPhotos([]);
+      return;
+    }
+    const invalid = files.find((file) => !allowed.includes(file.type) || file.size > 10 * 1024 * 1024);
+    if (invalid) {
+      setProductError('Images must be JPG, PNG, WebP or AVIF and no larger than 10 MB each.');
+      event.target.value = '';
+      setPhotos([]);
+      return;
+    }
+    setPhotos(files);
+  }
+
+  async function submitProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setProductError('');
+    setProductNotice('');
+    if (!userId || !role) { setProductError('Your seller session is not active. Please sign in again.'); return; }
+    if (photos.length === 0) { setProductError('Add at least one clear product photo before submitting.'); return; }
+    const numericPrice = Number(price);
+    const numericCompare = compareAtPrice.trim() ? Number(compareAtPrice) : null;
+    const numericStock = stock.trim() ? Number(stock) : null;
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) { setProductError('Enter a valid product price greater than zero.'); return; }
+    if (numericCompare !== null && (!Number.isFinite(numericCompare) || numericCompare < numericPrice)) { setProductError('The previous price must be equal to or higher than the current price.'); return; }
+    if (numericStock !== null && (!Number.isInteger(numericStock) || numericStock < 0)) { setProductError('Stock quantity must be a whole number of zero or more.'); return; }
+
+    setProductBusy(true);
+    let createdProductId = '';
+    const uploadedPaths: string[] = [];
+    try {
+      const slugBase = productName.trim().toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70);
+      const slug = slugBase + '-' + crypto.randomUUID().slice(0, 8);
+      const { data: created, error: createError } = await supabase.from('products').insert({
+        owner_id: userId,
+        created_by: userId,
+        owner_role: role,
+        category_id: categoryId || null,
+        name: productName.trim(),
+        slug,
+        sku: sku.trim() || null,
+        short_description: shortDescription.trim() || null,
+        description: description.trim() || null,
+        price: numericPrice,
+        compare_at_price: numericCompare,
+        currency: 'NGN',
+        stock_quantity: numericStock,
+        status: 'draft',
+        is_active: true,
+      }).select('id').single();
+      if (createError) throw createError;
+      createdProductId = created.id as string;
+
+      const imageRows: { product_id: string; storage_path: string; alt_text: string; sort_order: number }[] = [];
+      for (const [index, file] of photos.entries()) {
+        const safeName = file.name.toLowerCase().replace(/[^a-z0-9.-]+/g, '-').slice(-80);
+        const path = userId + '/' + createdProductId + '/' + crypto.randomUUID() + '-' + safeName;
+        const { error: uploadError } = await supabase.storage.from('product-images').upload(path, file, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: file.type,
+        });
+        if (uploadError) throw uploadError;
+        uploadedPaths.push(path);
+        imageRows.push({ product_id: createdProductId, storage_path: path, alt_text: productName.trim(), sort_order: index });
+      }
+
+      const { error: imageRowsError } = await supabase.from('product_images').insert(imageRows);
+      if (imageRowsError) throw imageRowsError;
+
+      const { error: submitError } = await supabase.from('products').update({ status: 'pending_review' }).eq('id', createdProductId);
+      if (submitError) throw submitError;
+
+      setProductNotice('Product submitted successfully. It will appear in the public catalogue after Mercova approves it.');
+      setProductName('');
+      setSku('');
+      setPrice('');
+      setCompareAtPrice('');
+      setStock('');
+      setShortDescription('');
+      setDescription('');
+      setPhotos([]);
+      if (photoInput.current) photoInput.current.value = '';
+      setSection('products');
+      await loadProducts(userId);
+    } catch (caught) {
+      if (uploadedPaths.length) await supabase.storage.from('product-images').remove(uploadedPaths);
+      if (createdProductId) await supabase.from('products').delete().eq('id', createdProductId);
+      setProductError(caught instanceof Error ? caught.message : 'We could not save this listing. Please try again.');
+    } finally {
+      setProductBusy(false);
+    }
+  }
+
+  async function signOut() {
+    await supabase.auth.signOut();
+    window.location.href = '/';
+  }
+
+  if (loading) return <div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Preparing your Mercova seller workspace…</div>;
+
+  if (!userId) return (
+    <div className="min-h-screen bg-[#f7f7f8] px-4 py-10 sm:px-8">
+      <div className="mx-auto max-w-3xl">
+        <a href="/" className="inline-flex items-center gap-2 text-sm font-black tracking-tight"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#D71920] text-white">M</span>mercova<span className="text-[#D71920]">.</span></a>
+        <div className="mt-10 overflow-hidden rounded-[2rem] bg-[#181818] text-white">
+          <div className="px-7 py-12 sm:px-12 sm:py-16"><p className="text-[10px] font-extrabold tracking-[.2em] text-[#ff999d]">SELL ON MERCOVA</p><h1 className="mt-4 max-w-xl text-4xl font-semibold leading-tight tracking-[-.06em] sm:text-6xl">Put your products in front of more people.</h1><p className="mt-5 max-w-xl text-sm leading-7 text-white/65">Create your account, apply to become a vendor or supplier, and manage your product listings after approval.</p><button type="button" onClick={() => setAuthOpen(true)} className="mt-8 rounded-full bg-[#D71920] px-7 py-4 text-sm font-bold text-white">Sign in or create account</button></div>
+        </div>
+      </div>
+      {authOpen && <AuthDialog onClose={() => { setAuthOpen(false); void loadWorkspace(); }} />}
+    </div>
+  );
+
+  if (!role) return (
+    <div className="min-h-screen bg-[#f7f7f8] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-3xl">
+        <header className="flex items-center justify-between"><a href="/" className="text-xl font-black tracking-tight">mercova<span className="text-[#D71920]">.</span></a><button type="button" onClick={signOut} className="rounded-full border border-black/10 bg-white px-4 py-2 text-xs font-bold">Sign out</button></header>
+        <div className="mt-8 rounded-[2rem] bg-white p-6 shadow-sm sm:p-10">
+          <p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">SELLER & SUPPLIER ACCESS</p>
+          <h1 className="mt-3 text-3xl font-black tracking-[-.06em] sm:text-5xl">Grow with Mercova.</h1>
+          <p className="mt-3 max-w-xl text-sm leading-7 text-[#777]">Apply for a seller or supplier workspace. Your account will remain a customer account until the Mercova team reviews and approves your application.</p>
+          {application?.status === 'pending' ? <div className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-5"><p className="text-sm font-extrabold text-amber-900">Application under review</p><p className="mt-2 text-xs leading-6 text-amber-800">Your request to join as a {application.requested_role} for <strong>{application.business_name}</strong> was received on {new Date(application.created_at).toLocaleDateString()}.</p><p className="mt-3 text-xs text-amber-800">Seller tools will unlock after approval.</p></div> : <form onSubmit={submitApplication} className="mt-8 space-y-5">
+            {application?.status === 'rejected' && <p className="rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">Your previous application was not approved. You can submit an updated application below.</p>}
+            <div className="grid gap-3 sm:grid-cols-2"><button type="button" onClick={() => setApplicationRole('vendor')} className={'rounded-2xl border p-5 text-left transition ' + (applicationRole === 'vendor' ? 'border-[#D71920] bg-red-50' : 'border-black/10')}><span className="text-xs font-extrabold">VENDOR</span><p className="mt-2 text-xs leading-5 text-[#777]">You sell products directly to customers.</p></button><button type="button" onClick={() => setApplicationRole('supplier')} className={'rounded-2xl border p-5 text-left transition ' + (applicationRole === 'supplier' ? 'border-[#D71920] bg-red-50' : 'border-black/10')}><span className="text-xs font-extrabold">SUPPLIER</span><p className="mt-2 text-xs leading-5 text-[#777]">You supply products for buyers and businesses.</p></button></div>
+            <label className="block text-xs font-bold">Business name<input required maxLength={120} value={businessName} onChange={(event) => setBusinessName(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Your registered or trading name" /></label>
+            <label className="block text-xs font-bold">Business description<textarea value={businessDescription} onChange={(event) => setBusinessDescription(event.target.value)} rows={4} maxLength={1200} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Tell us what you sell or supply." /></label>
+            <label className="block text-xs font-bold">Contact phone (optional)<input value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={40} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="+234..." /></label>
+            {appError && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{appError}</p>}
+            {appNotice && <p role="status" className="rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{appNotice}</p>}
+            <button disabled={appBusy} type="submit" className="rounded-full bg-[#D71920] px-7 py-3.5 text-sm font-bold text-white disabled:opacity-60">{appBusy ? 'Submitting…' : 'Submit application'}</button>
+          </form>}
+        </div>
+      </div>
+    </div>
+  );
+
+  const counts = {
+    total: products.length,
+    published: products.filter((item) => item.status === 'published').length,
+    pending: products.filter((item) => item.status === 'pending_review').length,
+    drafts: products.filter((item) => item.status === 'draft' || item.status === 'rejected').length,
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f6f6f7] text-[#191919] lg:flex">
+      <aside className="bg-[#171717] px-5 py-4 text-white lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:px-6 lg:py-6">
+        <a href="/" className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#D71920] text-lg font-black">M</span><span className="text-2xl font-black tracking-[-.07em]">mercova<span className="text-[#ef555a]">.</span></span></a>
+        <p className="mt-7 text-[10px] font-bold tracking-[.2em] text-white/40">SELLER WORKSPACE</p>
+        <nav className="mt-4 flex gap-2 overflow-x-auto lg:flex-col">{[{ id: 'overview', label: 'Overview', symbol: '▦' }, { id: 'products', label: 'My products', symbol: '▣' }, { id: 'add', label: 'Add product', symbol: '+' }].map((item) => <button key={item.id} type="button" onClick={() => setSection(item.id as 'overview' | 'products' | 'add')} className={'flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition ' + (section === item.id ? 'bg-[#D71920] text-white' : 'text-white/65 hover:bg-white/10 hover:text-white')}><span>{item.symbol}</span>{item.label}</button>)}</nav>
+        <div className="mt-6 hidden border-t border-white/10 pt-5 lg:mt-auto lg:block"><p className="truncate text-xs font-semibold text-white/80">{email}</p><p className="mt-1 text-[10px] font-bold tracking-wider text-[#ff888c]">{role.toUpperCase()}</p><button type="button" onClick={signOut} className="mt-5 text-xs font-semibold text-white/55 hover:text-white">Sign out ↗</button></div>
+      </aside>
+
+      <main className="min-w-0 flex-1 p-4 sm:p-7 lg:ml-64 lg:p-10">
+        <header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA BUSINESS</p><h1 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">{section === 'overview' ? 'Your workspace' : section === 'products' ? 'My products' : 'Add a product'}<span className="text-[#D71920]">.</span></h1><p className="mt-2 text-sm text-[#777]">Manage your Mercova listings and submissions.</p></div><div className="flex gap-2"><a href="/" className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">View storefront ↗</a><button type="button" onClick={() => { if (userId) void loadProducts(userId); }} className="rounded-full bg-[#D71920] px-4 py-2.5 text-xs font-bold text-white">Refresh</button></div></header>
+
+        {productError && <p role="alert" className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{productError}</p>}
+        {productNotice && <p role="status" className="mt-6 rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{productNotice}</p>}
+        {section === 'overview' && <><div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[{ label: 'Total listings', value: counts.total, hint: 'Products in your workspace' }, { label: 'Published', value: counts.published, hint: 'Visible in the marketplace' }, { label: 'Under review', value: counts.pending, hint: 'Waiting for Mercova approval' }, { label: 'Draft / action needed', value: counts.drafts, hint: 'Not visible to customers' }].map((item) => <article key={item.label} className="rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm"><p className="text-xs font-semibold text-[#888]">{item.label}</p><p className="mt-3 text-4xl font-black">{item.value}</p><p className="mt-2 text-[10px] text-[#999]">{item.hint}</p></article>)}</div><div className="mt-7 grid gap-4 xl:grid-cols-2"><button type="button" onClick={() => setSection('add')} className="rounded-2xl bg-[#181818] p-6 text-left text-white transition hover:-translate-y-1"><span className="text-xs font-bold text-[#ff9296]">GROW YOUR STORE</span><h2 className="mt-3 text-2xl font-bold">Add a new product</h2><p className="mt-2 text-sm text-white/60">Upload photos, set your price and send your listing for review.</p></button><button type="button" onClick={() => setSection('products')} className="rounded-2xl bg-white p-6 text-left shadow-sm transition hover:-translate-y-1"><span className="text-xs font-bold text-[#D71920]">YOUR CATALOGUE</span><h2 className="mt-3 text-2xl font-bold">Manage product listings</h2><p className="mt-2 text-sm text-[#777]">Check publication status and stock details for your products.</p></button></div></>}
+
+        {section === 'products' && <div className="mt-8 space-y-3">{products.length === 0 ? <div className="rounded-2xl bg-white p-10 text-center"><p className="text-sm font-bold">You have not added any products yet.</p><button type="button" onClick={() => setSection('add')} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white">Add your first product</button></div> : products.map((item) => <article key={item.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-black/[.05] bg-white p-5"><div className="min-w-[180px]"><p className="text-[9px] font-extrabold uppercase tracking-wider text-[#D71920]">{item.categories?.name || 'Uncategorised'}</p><h3 className="mt-1 font-bold">{item.name}</h3><p className="mt-1 text-xs text-[#777]">{money(Number(item.price))} · {item.stock_quantity === null ? 'Stock not tracked' : item.stock_quantity + ' in stock'}</p><p className="mt-1 text-[10px] text-[#aaa]">Added {new Date(item.created_at).toLocaleDateString()}</p></div><span className={'rounded-full px-3 py-2 text-[10px] font-extrabold ' + (item.status === 'published' ? 'bg-green-50 text-green-700' : item.status === 'pending_review' ? 'bg-amber-50 text-amber-800' : item.status === 'rejected' ? 'bg-red-50 text-red-700' : 'bg-[#f2f2f2] text-[#666]')}>{statusLabels[item.status] || item.status}</span></article>)}</div>}
+
+        {section === 'add' && <form onSubmit={submitProduct} className="mt-8 rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm sm:p-8">
+          <div className="mb-6"><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">NEW LISTING</p><h2 className="mt-2 text-xl font-black">Product information</h2><p className="mt-1 text-xs leading-5 text-[#888]">Listings are checked by Mercova before they become visible to customers.</p></div>
+          <div className="grid gap-5 md:grid-cols-2">
+            <label className="block text-xs font-bold md:col-span-2">Product name<input required minLength={2} maxLength={140} value={productName} onChange={(event) => setProductName(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="e.g. Premium leather travel bag" /></label>
+            <label className="block text-xs font-bold">Category<select required value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-4 py-3 text-sm outline-none focus:border-[#D71920]"><option value="">Choose a category</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+            <label className="block text-xs font-bold">SKU (optional)<input value={sku} onChange={(event) => setSku(event.target.value)} maxLength={80} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Your stock reference" /></label>
+            <label className="block text-xs font-bold">Selling price (₦)<input required type="number" min="1" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="25000" /></label>
+            <label className="block text-xs font-bold">Previous price (₦, optional)<input type="number" min="0" step="0.01" value={compareAtPrice} onChange={(event) => setCompareAtPrice(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="30000" /></label>
+            <label className="block text-xs font-bold">Available quantity (optional)<input type="number" min="0" step="1" value={stock} onChange={(event) => setStock(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Leave blank if not tracked" /></label>
+            <label className="block text-xs font-bold md:col-span-2">Short description<input maxLength={220} value={shortDescription} onChange={(event) => setShortDescription(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="A clear one-line summary of the product" /></label>
+            <label className="block text-xs font-bold md:col-span-2">Full description<textarea rows={5} maxLength={5000} value={description} onChange={(event) => setDescription(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Describe materials, size, usage, condition, included items and other important details." /></label>
+            <div className="md:col-span-2"><label className="block text-xs font-bold">Product photos <span className="font-normal text-[#888]">(1–5 images, maximum 10 MB each)</span></label><div className="mt-2 rounded-2xl border border-dashed border-black/20 bg-[#fafafa] p-5"><input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple onChange={choosePhotos} className="block w-full text-xs text-[#555] file:mr-3 file:rounded-full file:border-0 file:bg-red-50 file:px-4 file:py-2.5 file:text-xs file:font-bold file:text-[#D71920]" /><p className="mt-3 text-[10px] leading-5 text-[#999]">Use clear, well-lit photos of the actual product. JPG, PNG, WebP and AVIF are supported.</p>{photos.length > 0 && <p className="mt-2 text-xs font-bold text-[#555]">{photos.length} image{photos.length > 1 ? 's' : ''} selected: {photos.map((file) => file.name).join(', ')}</p>}</div></div>
+          </div>
+          {productError && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{productError}</p>}
+          {productNotice && <p role="status" className="mt-5 rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{productNotice}</p>}
+          <div className="mt-6 flex flex-wrap gap-3"><button disabled={productBusy} type="submit" className="rounded-full bg-[#D71920] px-7 py-3.5 text-sm font-bold text-white disabled:opacity-60">{productBusy ? 'Uploading and submitting…' : 'Submit product for review'}</button><button type="button" disabled={productBusy} onClick={() => setSection('products')} className="rounded-full border border-black/10 px-6 py-3.5 text-sm font-bold">Cancel</button></div>
+        </form>}
+      </main>
+    </div>
+  );
+}
