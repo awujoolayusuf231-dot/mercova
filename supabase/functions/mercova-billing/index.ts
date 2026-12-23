@@ -139,6 +139,8 @@ async function startCheckout(req: Request) {
       }
       const initialized = await paystackRequest("/transaction/initialize", {
         email: user.email,
+        amount: Number(price.amount_minor),
+        currency: String(price.currency).trim(),
         plan: planCode,
         reference,
         callback_url: SITE_URL + "/seller?billing=return&provider=paystack",
