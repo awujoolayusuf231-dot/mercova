@@ -38,7 +38,7 @@ type MarketplaceOrder = {
   created_at: string;
   order_items: OrderItem[];
   order_events: OrderEvent[];
-  seller_reviews: { id: string }[];
+  seller_reviews: { id: string } | null;
 };
 
 const statusLabels: Record<string, string> = {
@@ -242,7 +242,7 @@ export default function CustomerOrders() {
             const canReport = order.status === 'pending_payment' && ['unpaid','rejected'].includes(order.payment_status);
             const canCancel = canReport;
             const canDispute = ['payment_reported','paid','processing','shipped','delivered'].includes(order.status);
-            const reviewed = (order.seller_reviews ?? []).length > 0;
+            const reviewed = Boolean(order.seller_reviews?.id);
             return <article key={order.id} className="overflow-hidden rounded-[1.6rem] border border-black/[.05] bg-white shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-black/[.05] p-5 sm:p-6">
                 <div><p className="text-[9px] font-extrabold tracking-[.18em] text-[#D71920]">{order.seller_store_name_snapshot}</p><h2 className="mt-1 text-xl font-black">{order.order_number}</h2><p className="mt-1 text-[10px] text-[#999]">Placed {new Date(order.created_at).toLocaleString()}</p></div>
