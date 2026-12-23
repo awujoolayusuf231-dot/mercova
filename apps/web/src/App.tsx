@@ -124,6 +124,7 @@ export default function App() {
       </main>
 
       <footer className="bg-[#F7F7F7] px-5 py-10 lg:px-10"><div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-7 sm:flex-row sm:items-center"><div><Brand /><p className="mt-3 text-xs text-[#777]">Shop. Sell. Source. Grow.</p></div><div className="flex flex-wrap gap-6 text-xs font-semibold text-[#555]"><a href="#shop" className="hover:text-[#D71920]">Shop</a><a href="#sellers" className="hover:text-[#D71920]">Sell on Mercova</a><a href="#about" className="hover:text-[#D71920]">About</a><a href="#signin" className="hover:text-[#D71920]">Account</a></div><p className="text-[10px] text-[#999]">© {new Date().getFullYear()} Mercova. All rights reserved.</p></div></footer>
+      {authOpen && <AuthDialog onClose={() => setAuthOpen(false)} />}
     </div>
   );
 }
