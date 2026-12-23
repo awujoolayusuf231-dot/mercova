@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import AuthDialog from './components/AuthDialog';
 import { supabase } from './lib/supabase';
+import AdminDashboard from './pages/AdminDashboard';
 
 const slides = [
   {
@@ -94,6 +95,7 @@ export default function App() {
     await supabase.auth.signOut();
     setAccountMenuOpen(false);
   }
+  if (window.location.pathname.replace(/\/+$/, '') === '/admin') return <AdminDashboard />;
   const slide = slides[active];
 
   return (
@@ -116,7 +118,7 @@ export default function App() {
                 {accountMenuOpen && <div className="absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-black/10 bg-white p-2 shadow-xl">
                   <p className="px-3 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in</p>
                   <p className="truncate px-3 pb-3 text-xs font-semibold">{accountEmail}</p>
-                  {isAdmin && <div className="mb-1 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-[#D71920]">Mercova platform administrator</div>}
+                  {isAdmin && <><div className="mb-1 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-[#D71920]">Mercova platform administrator</div><a href="/admin" className="block rounded-lg px-3 py-2.5 text-xs font-bold text-[#D71920] hover:bg-red-50">Open admin dashboard →</a></>}
                   <button type="button" onClick={signOut} className="w-full rounded-lg px-3 py-2.5 text-left text-xs font-bold text-[#555] hover:bg-[#f5f5f5]">Sign out</button>
                 </div>}
               </div>
@@ -126,7 +128,7 @@ export default function App() {
           </div>
           <button onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle navigation" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 lg:hidden"><span className="text-xl">{menuOpen ? '×' : '☰'}</span></button>
         </div>
-        {menuOpen && <nav className="grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-lg px-3 py-3" href="#shop" onClick={() => setMenuOpen(false)}>Shop</a><a className="rounded-lg px-3 py-3" href="#categories" onClick={() => setMenuOpen(false)}>Categories</a><a className="rounded-lg px-3 py-3" href="#sellers" onClick={() => setMenuOpen(false)}>For sellers</a>{accountEmail ? <><div className="px-3 py-3"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in as</p><p className="mt-1 break-all text-xs font-bold">{accountEmail}</p>{isAdmin && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Platform administrator</p>}</div><button type="button" className="rounded-lg px-3 py-3 text-left font-bold" onClick={signOut}>Sign out</button></> : <button type="button" className="rounded-lg px-3 py-3 text-left" onClick={() => { setMenuOpen(false); setAuthOpen(true); }}>Sign in / Create account</button>}</nav>}
+        {menuOpen && <nav className="grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-lg px-3 py-3" href="#shop" onClick={() => setMenuOpen(false)}>Shop</a><a className="rounded-lg px-3 py-3" href="#categories" onClick={() => setMenuOpen(false)}>Categories</a><a className="rounded-lg px-3 py-3" href="#sellers" onClick={() => setMenuOpen(false)}>For sellers</a>{accountEmail ? <><div className="px-3 py-3"><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#999]">Signed in as</p><p className="mt-1 break-all text-xs font-bold">{accountEmail}</p>{isAdmin && <><p className="mt-1 text-[10px] font-bold text-[#D71920]">Platform administrator</p><a href="/admin" className="mt-2 block rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-[#D71920]">Open admin dashboard →</a></>}</div><button type="button" className="rounded-lg px-3 py-3 text-left font-bold" onClick={signOut}>Sign out</button></> : <button type="button" className="rounded-lg px-3 py-3 text-left" onClick={() => { setMenuOpen(false); setAuthOpen(true); }}>Sign in / Create account</button>}</nav>}
       </header>
 
       <main>
