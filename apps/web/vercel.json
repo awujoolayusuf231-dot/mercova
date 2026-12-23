@@ -19,6 +19,14 @@
     {
       "source": "/supplier",
       "destination": "/index.html"
+    },
+    {
+      "source": "/store",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/store/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
