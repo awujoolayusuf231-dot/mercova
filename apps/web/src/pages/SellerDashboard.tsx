@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import AuthDialog from '../components/AuthDialog';
 import { supabase } from '../lib/supabase';
+import SellerStoreSettings from './SellerStoreSettings';
+import SellerPlanCenter from './SellerPlanCenter';
 
 type SellerRole = 'vendor' | 'supplier';
 type Category = { id: string; name: string };
 type SellerProduct = { id: string; name: string; price: number; stock_quantity: number | null; status: string; created_at: string; categories: { name: string } | null };
 type RoleApplication = { id: string; requested_role: SellerRole; business_name: string; status: string; created_at: string; admin_note?: string | null };
+type SellerSubscription = { status: string; current_period_end: string | null; plan: { name: string; slug: string; max_products: number | null } | null };
 
 const money = (amount: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(amount);
 const statusLabels: Record<string, string> = {
@@ -24,8 +27,9 @@ export default function SellerDashboard() {
   const [application, setApplication] = useState<RoleApplication | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<SellerProduct[]>([]);
+  const [subscription, setSubscription] = useState<SellerSubscription | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
-  const [section, setSection] = useState<'overview' | 'products' | 'add'>('overview');
+  const [section, setSection] = useState<'overview' | 'products' | 'add' | 'store' | 'plans'>('overview');
   const [applicationRole, setApplicationRole] = useState<SellerRole>('vendor');
   const [businessName, setBusinessName] = useState('');
   const [businessDescription, setBusinessDescription] = useState('');
@@ -67,6 +71,7 @@ export default function SellerDashboard() {
       setRole(null);
       setApplication(null);
       setProducts([]);
+      setSubscription(null);
       setLoading(false);
       return;
     }
@@ -74,9 +79,10 @@ export default function SellerDashboard() {
     const user = authData.user;
     setUserId(user.id);
     setEmail(user.email ?? '');
-    const [roleResult, applicationResult] = await Promise.all([
+    const [roleResult, applicationResult, subscriptionResult] = await Promise.all([
       supabase.from('user_roles').select('role').eq('user_id', user.id).eq('status', 'active').in('role', ['vendor', 'supplier']),
       supabase.from('role_applications').select('id,requested_role,business_name,status,created_at,admin_note').eq('user_id', user.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('seller_subscriptions').select('status,current_period_end,plan:subscription_plans(name,slug,max_products)').eq('owner_id', user.id).maybeSingle(),
     ]);
     if (roleResult.error) {
       setAppError(roleResult.error.message);
@@ -86,6 +92,8 @@ export default function SellerDashboard() {
     const activeRole = roleResult.data?.find((item) => item.role === 'vendor' || item.role === 'supplier')?.role as SellerRole | undefined;
     setRole(activeRole ?? null);
     setApplication((applicationResult.data as RoleApplication | null) ?? null);
+    setSubscription((subscriptionResult.data ?? null) as unknown as SellerSubscription | null);
+    if (subscriptionResult.error) setProductError(subscriptionResult.error.message);
 
     if (activeRole) {
       const [categoryResult] = await Promise.all([
@@ -158,6 +166,10 @@ export default function SellerDashboard() {
     setProductError('');
     setProductNotice('');
     if (!userId || !role) { setProductError('Your seller session is not active. Please sign in again.'); return; }
+    if (!subscription || subscription.status !== 'active' || (subscription.current_period_end !== null && new Date(subscription.current_period_end).getTime() <= Date.now())) { setProductError('Your seller subscription is not active. Open Plans & Billing to review it.'); setSection('plans'); return; }
+    const listingLimit = subscription.plan?.max_products ?? null;
+    const activeListingCount = products.filter((item) => item.status !== 'archived').length;
+    if (listingLimit !== null && activeListingCount >= listingLimit) { setProductError('Your ' + (subscription.plan?.name ?? 'current') + ' plan allows up to ' + listingLimit + ' active listings. Archive a listing or request an upgrade.'); setSection('plans'); return; }
     if (photos.length === 0) { setProductError('Add at least one clear product photo before submitting.'); return; }
     const numericPrice = Number(price);
     const numericCompare = compareAtPrice.trim() ? Number(compareAtPrice) : null;
@@ -277,6 +289,7 @@ export default function SellerDashboard() {
 
   const counts = {
     total: products.length,
+    active: products.filter((item) => item.status !== 'archived').length,
     published: products.filter((item) => item.status === 'published').length,
     pending: products.filter((item) => item.status === 'pending_review').length,
     drafts: products.filter((item) => item.status === 'draft' || item.status === 'rejected').length,
@@ -287,20 +300,24 @@ export default function SellerDashboard() {
       <aside className="bg-[#171717] px-5 py-4 text-white lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:px-6 lg:py-6">
         <a href="/" className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#D71920] text-lg font-black">M</span><span className="text-2xl font-black tracking-[-.07em]">mercova<span className="text-[#ef555a]">.</span></span></a>
         <p className="mt-7 text-[10px] font-bold tracking-[.2em] text-white/40">SELLER WORKSPACE</p>
-        <nav className="mt-4 flex gap-2 overflow-x-auto lg:flex-col">{[{ id: 'overview', label: 'Overview', symbol: '▦' }, { id: 'products', label: 'My products', symbol: '▣' }, { id: 'add', label: 'Add product', symbol: '+' }].map((item) => <button key={item.id} type="button" onClick={() => setSection(item.id as 'overview' | 'products' | 'add')} className={'flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition ' + (section === item.id ? 'bg-[#D71920] text-white' : 'text-white/65 hover:bg-white/10 hover:text-white')}><span>{item.symbol}</span>{item.label}</button>)}</nav>
+        <nav className="mt-4 flex gap-2 overflow-x-auto lg:flex-col">{[{ id: 'overview', label: 'Overview', symbol: '▦' }, { id: 'products', label: 'My products', symbol: '▣' }, { id: 'add', label: 'Add product', symbol: '+' }, { id: 'store', label: 'My storefront', symbol: '⌂' }, { id: 'plans', label: 'Plans & billing', symbol: '◈' }].map((item) => <button key={item.id} type="button" onClick={() => setSection(item.id as 'overview' | 'products' | 'add' | 'store' | 'plans')} className={'flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold transition ' + (section === item.id ? 'bg-[#D71920] text-white' : 'text-white/65 hover:bg-white/10 hover:text-white')}><span>{item.symbol}</span>{item.label}</button>)}</nav>
         <div className="mt-6 hidden border-t border-white/10 pt-5 lg:mt-auto lg:block"><p className="truncate text-xs font-semibold text-white/80">{email}</p><p className="mt-1 text-[10px] font-bold tracking-wider text-[#ff888c]">{role.toUpperCase()}</p><button type="button" onClick={signOut} className="mt-5 text-xs font-semibold text-white/55 hover:text-white">Sign out ↗</button></div>
       </aside>
 
       <main className="min-w-0 flex-1 p-4 sm:p-7 lg:ml-64 lg:p-10">
-        <header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA BUSINESS</p><h1 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">{section === 'overview' ? 'Your workspace' : section === 'products' ? 'My products' : 'Add a product'}<span className="text-[#D71920]">.</span></h1><p className="mt-2 text-sm text-[#777]">Manage your Mercova listings and submissions.</p></div><div className="flex gap-2"><a href="/" className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">View storefront ↗</a><button type="button" onClick={() => { if (userId) void loadProducts(userId); }} className="rounded-full bg-[#D71920] px-4 py-2.5 text-xs font-bold text-white">Refresh</button></div></header>
+        <header className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA BUSINESS</p><h1 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">{section === 'overview' ? 'Your workspace' : section === 'products' ? 'My products' : section === 'add' ? 'Add a product' : section === 'store' ? 'My storefront' : 'Plans & billing'}<span className="text-[#D71920]">.</span></h1><p className="mt-2 text-sm text-[#777]">Manage your Mercova listings and submissions.</p></div><div className="flex gap-2"><a href="/" className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">View storefront ↗</a><button type="button" onClick={() => { if (userId) void loadProducts(userId); }} className="rounded-full bg-[#D71920] px-4 py-2.5 text-xs font-bold text-white">Refresh</button></div></header>
 
         {productError && <p role="alert" className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{productError}</p>}
         {productNotice && <p role="status" className="mt-6 rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{productNotice}</p>}
-        {section === 'overview' && <><div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[{ label: 'Total listings', value: counts.total, hint: 'Products in your workspace' }, { label: 'Published', value: counts.published, hint: 'Visible in the marketplace' }, { label: 'Under review', value: counts.pending, hint: 'Waiting for Mercova approval' }, { label: 'Draft / action needed', value: counts.drafts, hint: 'Not visible to customers' }].map((item) => <article key={item.label} className="rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm"><p className="text-xs font-semibold text-[#888]">{item.label}</p><p className="mt-3 text-4xl font-black">{item.value}</p><p className="mt-2 text-[10px] text-[#999]">{item.hint}</p></article>)}</div><div className="mt-7 grid gap-4 xl:grid-cols-2"><button type="button" onClick={() => setSection('add')} className="rounded-2xl bg-[#181818] p-6 text-left text-white transition hover:-translate-y-1"><span className="text-xs font-bold text-[#ff9296]">GROW YOUR STORE</span><h2 className="mt-3 text-2xl font-bold">Add a new product</h2><p className="mt-2 text-sm text-white/60">Upload photos, set your price and send your listing for review.</p></button><button type="button" onClick={() => setSection('products')} className="rounded-2xl bg-white p-6 text-left shadow-sm transition hover:-translate-y-1"><span className="text-xs font-bold text-[#D71920]">YOUR CATALOGUE</span><h2 className="mt-3 text-2xl font-bold">Manage product listings</h2><p className="mt-2 text-sm text-[#777]">Check publication status and stock details for your products.</p></button></div></>}
+        {section === 'overview' && <><div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[{ label: 'Total listings', value: counts.total, hint: 'Products in your workspace' }, { label: 'Published', value: counts.published, hint: 'Visible in the marketplace' }, { label: 'Under review', value: counts.pending, hint: 'Waiting for Mercova approval' }, { label: 'Draft / action needed', value: counts.drafts, hint: 'Not visible to customers' }, { label: 'Plan listing usage', value: counts.active + ' / ' + (subscription?.plan?.max_products ?? '∞'), hint: (subscription?.plan?.name ?? 'Plan unavailable') + ' allowance' }].map((item) => <article key={item.label} className="rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm"><p className="text-xs font-semibold text-[#888]">{item.label}</p><p className="mt-3 text-4xl font-black">{item.value}</p><p className="mt-2 text-[10px] text-[#999]">{item.hint}</p></article>)}</div><div className="mt-7 grid gap-4 xl:grid-cols-2"><button type="button" onClick={() => setSection('add')} className="rounded-2xl bg-[#181818] p-6 text-left text-white transition hover:-translate-y-1"><span className="text-xs font-bold text-[#ff9296]">GROW YOUR STORE</span><h2 className="mt-3 text-2xl font-bold">Add a new product</h2><p className="mt-2 text-sm text-white/60">Upload photos, set your price and send your listing for review.</p></button><button type="button" onClick={() => setSection('products')} className="rounded-2xl bg-white p-6 text-left shadow-sm transition hover:-translate-y-1"><span className="text-xs font-bold text-[#D71920]">YOUR CATALOGUE</span><h2 className="mt-3 text-2xl font-bold">Manage product listings</h2><p className="mt-2 text-sm text-[#777]">Check publication status and stock details for your products.</p></button></div></>}
+
+        {section === 'store' && userId && <SellerStoreSettings ownerId={userId} defaultName={application?.business_name ?? ''} />}
+        {section === 'plans' && userId && <SellerPlanCenter ownerId={userId} listingCount={counts.active} />}
 
         {section === 'products' && <div className="mt-8 space-y-3">{products.length === 0 ? <div className="rounded-2xl bg-white p-10 text-center"><p className="text-sm font-bold">You have not added any products yet.</p><button type="button" onClick={() => setSection('add')} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white">Add your first product</button></div> : products.map((item) => <article key={item.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-black/[.05] bg-white p-5"><div className="min-w-[180px]"><p className="text-[9px] font-extrabold uppercase tracking-wider text-[#D71920]">{item.categories?.name || 'Uncategorised'}</p><h3 className="mt-1 font-bold">{item.name}</h3><p className="mt-1 text-xs text-[#777]">{money(Number(item.price))} · {item.stock_quantity === null ? 'Stock not tracked' : item.stock_quantity + ' in stock'}</p><p className="mt-1 text-[10px] text-[#aaa]">Added {new Date(item.created_at).toLocaleDateString()}</p></div><span className={'rounded-full px-3 py-2 text-[10px] font-extrabold ' + (item.status === 'published' ? 'bg-green-50 text-green-700' : item.status === 'pending_review' ? 'bg-amber-50 text-amber-800' : item.status === 'rejected' ? 'bg-red-50 text-red-700' : 'bg-[#f2f2f2] text-[#666]')}>{statusLabels[item.status] || item.status}</span></article>)}</div>}
 
-        {section === 'add' && <form onSubmit={submitProduct} className="mt-8 rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm sm:p-8">
+        {section === 'add' && subscription?.plan?.max_products !== null && counts.active >= (subscription?.plan?.max_products ?? 0) ? <div className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-6"><p className="text-sm font-extrabold text-amber-900">You have reached your listing limit.</p><p className="mt-2 text-xs leading-6 text-amber-800">Your {subscription?.plan?.name ?? 'current'} plan allows {subscription?.plan?.max_products ?? 0} active listings. Archive an existing listing or request an upgrade to add more.</p><button type="button" onClick={() => setSection('plans')} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white">View plans & billing</button></div> : null}
+        {section === 'add' && !(subscription?.plan?.max_products !== null && counts.active >= (subscription?.plan?.max_products ?? 0)) && <form onSubmit={submitProduct} className="mt-8 rounded-2xl border border-black/[.05] bg-white p-5 shadow-sm sm:p-8">
           <div className="mb-6"><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">NEW LISTING</p><h2 className="mt-2 text-xl font-black">Product information</h2><p className="mt-1 text-xs leading-5 text-[#888]">Listings are checked by Mercova before they become visible to customers.</p></div>
           <div className="grid gap-5 md:grid-cols-2">
             <label className="block text-xs font-bold md:col-span-2">Product name<input required minLength={2} maxLength={140} value={productName} onChange={(event) => setProductName(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="e.g. Premium leather travel bag" /></label>
