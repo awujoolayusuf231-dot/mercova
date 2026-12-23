@@ -305,6 +305,13 @@ async function handlePaystackEvent(event: any) {
     await updatePaystackSubscription(event);
     return;
   }
+  if (event.event === "charge.failed") {
+    const reference = String(data.reference ?? "");
+    if (reference) await supabase.from("billing_payments").update({
+      status: "failed", failure_reason: String(data.gateway_response ?? data.message ?? "Paystack charge failed").slice(0, 500),
+    }).eq("provider", "paystack").eq("reference", reference).eq("status", "pending");
+    return;
+  }
   if (event.event === "charge.success") {
     const reference = String(data.reference ?? "");
     if (!reference) return;
@@ -395,6 +402,14 @@ async function syncStripeSubscription(stripe: Stripe, subscriptionId: string, pa
 async function handleStripeEvent(event: any) {
   const stripe = await getStripe();
   const object = event.data?.object ?? {};
+  if (event.type === "checkout.session.expired" || event.type === "checkout.session.async_payment_failed") {
+    const paymentId = object.metadata?.payment_id ?? object.client_reference_id;
+    if (paymentId) await supabase.from("billing_payments").update({
+      status: event.type === "checkout.session.expired" ? "cancelled" : "failed",
+      failure_reason: event.type === "checkout.session.expired" ? "Stripe checkout session expired." : "Stripe asynchronous payment failed.",
+    }).eq("id", paymentId).eq("status", "pending");
+    return;
+  }
   if (event.type === "checkout.session.completed" && object.mode === "subscription") {
     if (object.payment_status === "paid" || object.payment_status === "no_payment_required") {
       await syncStripeSubscription(stripe, String(object.subscription), object.metadata?.payment_id ?? object.client_reference_id);
@@ -426,12 +441,25 @@ async function handleStripeEvent(event: any) {
         }
       }
       if (event.type === "invoice.payment_failed") {
-        const { data: existing } = await supabase.from("billing_provider_subscriptions").select("owner_id")
+        const { data: existing } = await supabase.from("billing_provider_subscriptions").select("owner_id,plan_id")
           .eq("provider", "stripe").eq("external_subscription_id", String(subscriptionId)).maybeSingle();
         if (existing) {
           const graceEnd = new Date(Date.now() + 5 * 86400000).toISOString();
           await supabase.from("billing_provider_subscriptions").update({ status: "past_due", grace_period_end: graceEnd }).eq("owner_id", existing.owner_id).eq("provider", "stripe");
           await supabase.from("seller_subscriptions").update({ status: "past_due" }).eq("owner_id", existing.owner_id);
+          const currency = String(object.currency ?? "").toUpperCase();
+          const { data: price } = await supabase.from("subscription_provider_prices").select("id")
+            .eq("provider", "stripe").eq("plan_id", existing.plan_id).eq("currency", currency).maybeSingle();
+          if (price && Number(object.amount_due ?? 0) > 0) {
+            const linePeriod = object.lines?.data?.[0]?.period ?? {};
+            await supabase.from("billing_payments").upsert({
+              owner_id: existing.owner_id, plan_id: existing.plan_id, provider_price_id: price.id,
+              provider: "stripe", currency, amount_minor: Number(object.amount_due), status: "failed",
+              reference: "STRIPE-" + String(object.id), provider_transaction_id: String(object.payment_intent ?? ""),
+              provider_subscription_id: String(subscriptionId), failure_reason: "Stripe invoice payment failed.",
+              period_start: toIso(linePeriod.start), period_end: toIso(linePeriod.end),
+            }, { onConflict: "provider,reference", ignoreDuplicates: true });
+          }
         }
       }
     }
