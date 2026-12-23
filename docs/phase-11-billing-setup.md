@@ -52,6 +52,8 @@ The function verifies the modern `Paystack-Signature` header (timestamped HMAC-S
 Enable:
 
 - `checkout.session.completed`
+- `checkout.session.expired`
+- `checkout.session.async_payment_failed`
 - `invoice.paid`
 - `invoice.payment_failed`
 - `customer.subscription.updated`
