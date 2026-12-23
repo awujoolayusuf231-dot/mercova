@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 type SellerStoreSettingsProps = { ownerId: string; defaultName?: string };
@@ -93,7 +93,7 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
       contact_phone: phone.trim() || null,
       logo_url: logoUrl.trim() || null,
       banner_url: bannerUrl.trim() || null,
-      status: publish || store?.status === 'published' ? 'published' : 'draft',
+      status: store?.status === 'suspended' ? 'suspended' : publish || store?.status === 'published' ? 'published' : 'draft',
     };
     const result = store
       ? await supabase.from('seller_stores').update(values).eq('owner_id', ownerId)
@@ -120,7 +120,8 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">YOUR INDEPENDENT STORE</p><h2 className="mt-2 text-2xl font-black tracking-tight">Store identity</h2><p className="mt-2 max-w-xl text-xs leading-6 text-[#777]">This is your own storefront page. It does not replace or merge with Mercova’s marketplace homepage.</p></div>
           {store?.status === 'published' && <span className="rounded-full bg-green-50 px-3 py-2 text-[10px] font-extrabold text-green-700">PUBLISHED</span>}
-          {store?.status !== 'published' && <span className="rounded-full bg-amber-50 px-3 py-2 text-[10px] font-extrabold text-amber-800">DRAFT</span>}
+          {store?.status === 'suspended' && <span className="rounded-full bg-red-50 px-3 py-2 text-[10px] font-extrabold text-red-700">SUSPENDED</span>}
+          {(!store || store.status === 'draft') && <span className="rounded-full bg-amber-50 px-3 py-2 text-[10px] font-extrabold text-amber-800">DRAFT</span>}
         </div>
         <div className="mt-7 grid gap-5 sm:grid-cols-2">
           <label className="block text-xs font-bold sm:col-span-2">Store name<input required minLength={2} maxLength={120} value={name} onChange={(event) => { setName(event.target.value); if (!store) setSlug(slugify(event.target.value)); }} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="e.g. Yusuf Lifestyle Store" /></label>
@@ -133,11 +134,11 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
         {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{error}</p>}
         {notice && <p role="status" className="mt-5 rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{notice}</p>}
         <div className="mt-6 flex flex-wrap gap-3">
-          <button disabled={saving} type="submit" className="rounded-full border border-black/10 px-6 py-3 text-xs font-bold disabled:opacity-60">{saving ? 'Saving…' : 'Save as draft'}</button>
-          <button disabled={saving} type="button" onClick={(event) => { const form = event.currentTarget.form; if (form?.reportValidity()) void saveStore(true); }} className="rounded-full bg-[#D71920] px-6 py-3 text-xs font-bold text-white disabled:opacity-60">{saving ? 'Publishing…' : store?.status === 'published' ? 'Update & keep published' : 'Publish storefront'}</button>
+          <button disabled={saving || store?.status === 'suspended'} type="submit" className="rounded-full border border-black/10 px-6 py-3 text-xs font-bold disabled:opacity-60">{saving ? 'Saving…' : 'Save as draft'}</button>
+          <button disabled={saving || store?.status === 'suspended'} type="button" onClick={(event) => { const form = event.currentTarget.form; if (form?.reportValidity()) void saveStore(true); }} className="rounded-full bg-[#D71920] px-6 py-3 text-xs font-bold text-white disabled:opacity-60">{saving ? 'Publishing…' : store?.status === 'published' ? 'Update & keep published' : 'Publish storefront'}</button>
           {store?.status === 'published' && <a href={'/store/' + store.slug} target="_blank" rel="noreferrer" className="rounded-full bg-red-50 px-5 py-3 text-xs font-bold text-[#D71920]">Preview storefront ↗</a>}
         </div>
-        <p className="mt-4 text-[10px] leading-5 text-[#999]">Homepage featuring is managed by Mercova. Publishing your shop makes its dedicated link live; an administrator can choose to feature its store card on the Mercova homepage.</p>
+        <p className="mt-4 text-[10px] leading-5 text-[#999]">{store?.status === 'suspended' ? 'Mercova has temporarily suspended this storefront. Contact support before making it public again.' : 'Homepage featuring is managed by Mercova. Publishing your shop makes its dedicated link live; an administrator can choose to feature its store card on the Mercova homepage.'}</p>
       </form>
 
       <aside className="h-fit rounded-2xl bg-[#181818] p-6 text-white">
