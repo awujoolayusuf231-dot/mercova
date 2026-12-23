@@ -111,7 +111,7 @@ async function startCheckout(req: Request) {
   const { data: payment, error: paymentError } = await supabase.from("billing_payments").insert({
     owner_id: user.id, plan_id: plan.id, provider_price_id: price.id, provider,
     currency: price.currency, amount_minor: price.amount_minor, status: "pending", reference,
-    metadata: { plan_slug: plan.slug, plan_name: plan.name },
+    metadata: { plan_slug: plan.slug, plan_name: plan.name, customer_email: user.email ?? null },
   }).select("id").single();
   if (paymentError || !payment) return fail("Could not create your secure payment record.", 500);
 
@@ -247,6 +247,36 @@ async function updatePaystackSubscription(event: any) {
 
 async function handlePaystackEvent(event: any) {
   const data = event.data ?? {};
+  if (event.event === "subscription.create") {
+    const code = data.subscription_code ?? data.subscription?.subscription_code;
+    const email = data.customer?.email;
+    const planCode = data.plan?.plan_code;
+    if (code && email && planCode) {
+      const { data: providerPrice } = await supabase.from("subscription_provider_prices").select("plan_id")
+        .eq("provider", "paystack").eq("provider_plan_id", planCode).maybeSingle();
+      if (providerPrice) {
+        const { data: recentPayment } = await supabase.from("billing_payments").select("*")
+          .eq("provider", "paystack").eq("plan_id", providerPrice.plan_id)
+          .contains("metadata", { customer_email: email }).order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if (recentPayment) {
+          const periodEnd = data.next_payment_date ?? data.subscription?.next_payment_date ?? null;
+          const periodStart = new Date().toISOString();
+          await supabase.from("billing_provider_subscriptions").upsert({
+            owner_id: recentPayment.owner_id, plan_id: recentPayment.plan_id, provider: "paystack",
+            external_subscription_id: code, external_customer_id: data.customer?.customer_code ?? null,
+            provider_token: data.email_token ?? data.subscription?.email_token ?? null, status: "active",
+            current_period_start: periodStart, current_period_end: periodEnd ? new Date(periodEnd).toISOString() : addMonth().toISOString(),
+          }, { onConflict: "owner_id,provider" });
+          await supabase.from("seller_subscriptions").update({
+            payment_provider: "paystack", current_period_start: periodStart,
+            current_period_end: periodEnd ? new Date(periodEnd).toISOString() : addMonth().toISOString(),
+          }).eq("owner_id", recentPayment.owner_id);
+        }
+      }
+    }
+    await updatePaystackSubscription(event);
+    return;
+  }
   if (event.event === "charge.success") {
     const reference = String(data.reference ?? "");
     if (!reference) return;
@@ -254,7 +284,7 @@ async function handlePaystackEvent(event: any) {
       .eq("provider", "paystack").eq("reference", reference).maybeSingle();
     if (!payment || payment.status === "succeeded") return;
     const verified = await paystackRequest("/transaction/verify/" + encodeURIComponent(reference));
-    if (verified.status !== "success" || Number(verified.amount) < Number(payment.amount_minor) ||
+    if (verified.status !== "success" || Number(verified.amount) !== Number(payment.amount_minor) ||
         String(verified.currency).toUpperCase() !== String(payment.currency).trim().toUpperCase()) {
       throw new Error("Paystack transaction verification did not match the expected payment.");
     }
@@ -439,11 +469,14 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return fail("Method not allowed.", 405);
   if (!SUPABASE_URL || !SERVICE_KEY) return fail("Mercova billing backend is not configured.", 500);
-  const path = new URL(req.url).pathname.split("/").filter(Boolean).slice(-1)[0] ?? "";
+  const url = new URL(req.url);
+  const path = url.pathname.split("/").filter(Boolean).slice(-1)[0] ?? "";
+  const action = req.headers.get("x-mercova-action") ?? url.searchParams.get("action") ?? path;
+  const webhookProvider = url.searchParams.get("provider");
   try {
-    if (path === "checkout") return await startCheckout(req);
-    if (path === "cancel") return await cancelSubscription(req);
-    if (path === "paystack" || path === "stripe") return await handleWebhook(path, req);
+    if (action === "checkout") return await startCheckout(req);
+    if (action === "cancel") return await cancelSubscription(req);
+    if (webhookProvider === "paystack" || webhookProvider === "stripe") return await handleWebhook(webhookProvider, req);
     return fail("Unknown billing operation.", 404);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Billing request failed.";
