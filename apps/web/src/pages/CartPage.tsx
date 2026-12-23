@@ -102,8 +102,8 @@ export default function CartPage() {
       return;
     }
     setBusy(true);
-    const checkoutId = getCheckoutId();
-    const { data, error: checkoutError } = await supabase.rpc('create_marketplace_orders', {
+    const checkoutId = getCheckoutId(lines);
+    const checkoutPayload = {
       p_checkout_id: checkoutId,
       p_items: lines.map((line) => ({ product_id: line.product_id, quantity: line.quantity })),
       p_shipping_address: {
@@ -116,7 +116,12 @@ export default function CartPage() {
         country: country.trim(),
       },
       p_buyer_note: buyerNote.trim() || null,
-    });
+    };
+    let checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
+    if (checkoutResult.error?.code === '23505') {
+      checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
+    }
+    const { data, error: checkoutError } = checkoutResult;
     if (checkoutError) {
       setError(checkoutError.message);
       setBusy(false);
