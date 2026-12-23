@@ -41,6 +41,7 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [uploadingImage, setUploadingImage] = useState<'logo' | 'banner' | null>(null);
+  const [pendingAssetDeletes, setPendingAssetDeletes] = useState<string[]>([]);
   const logoFileInput = useRef<HTMLInputElement>(null);
   const bannerFileInput = useRef<HTMLInputElement>(null);
 
@@ -115,7 +116,7 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
     if (oldIndex >= 0) {
       const oldPath = decodeURIComponent(previousUrl.slice(oldIndex + marker.length));
       if (oldPath.startsWith(ownerId + '/') && oldPath !== objectPath) {
-        await supabase.storage.from('store-assets').remove([oldPath]);
+        setPendingAssetDeletes((current) => [...new Set([...current, oldPath])]);
       }
     }
   }
@@ -158,6 +159,11 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
       setName(row.store_name);
       setSlug(row.slug);
       setNotice(publish ? 'Your storefront is now published. It has its own page, separate from Mercova’s main storefront.' : 'Your storefront details have been saved as a draft.');
+      if (pendingAssetDeletes.length) {
+        const { error: cleanupError } = await supabase.storage.from('store-assets').remove(pendingAssetDeletes);
+        if (cleanupError) setNotice((current) => current + ' Previous images could not be cleaned up automatically; the current storefront remains saved.');
+        else setPendingAssetDeletes([]);
+      }
     }
     setSaving(false);
   }
