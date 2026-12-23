@@ -101,7 +101,7 @@ export default function SellerStorefront() {
 
   return (
     <div className="min-h-screen bg-[#f7f6f4] text-[#1c1b1a]">
-      <header className="border-b border-black/[.06] bg-white">
+      <header className="sticky top-0 z-50 border-b border-black/[.06] bg-white/95 backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-4 px-4 py-4 sm:px-8">
           <a href="/" className="text-sm font-black tracking-tight">MERCOVA <span className="font-normal text-[#999]">/ INDEPENDENT STORE</span></a>
           <div className="flex items-center gap-2"><a href="/cart" className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-bold text-white">Shopping bag ↗</a><a href="/" className="rounded-full border border-black/10 px-4 py-2.5 text-[10px] font-bold transition hover:border-[#D71920] hover:text-[#D71920]">Back to marketplace ↗</a></div>
@@ -132,9 +132,9 @@ export default function SellerStorefront() {
           {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{error}</p>}
           {cartMessage && <p role="status" className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-xs font-bold text-green-800">{cartMessage}</p>}{visibleProducts.length ? <div className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4">
             {visibleProducts.map((product) => <article key={product.id} className="overflow-hidden rounded-2xl border border-black/[.05] bg-white p-2.5 shadow-[0_5px_24px_rgba(0,0,0,.025)] sm:p-3">
-              <div className="aspect-[.88] overflow-hidden rounded-xl bg-[#eee]"><img src={imageFor(product)} alt={product.product_images?.[0]?.alt_text || product.name} loading="lazy" className="h-full w-full object-cover transition duration-500 hover:scale-105" /></div>
+              <div className="aspect-[.88] overflow-hidden rounded-xl bg-[#eee]"><a href={'/product/' + product.slug} className="block h-full w-full"><img src={imageFor(product)} alt={product.product_images?.[0]?.alt_text || product.name} loading="lazy" className="h-full w-full object-cover transition duration-500 hover:scale-105" /></a></div>
               <p className="mt-3 text-[8px] font-extrabold tracking-[.14em] text-[#D71920]">{product.categories?.name ?? 'PRODUCT'}</p>
-              <h3 className="mt-1 line-clamp-2 text-xs font-extrabold leading-5 sm:text-sm">{product.name}</h3>
+              <h3 className="mt-1 line-clamp-2 text-xs font-extrabold leading-5 sm:text-sm"><a href={'/product/' + product.slug} className="transition hover:text-[#D71920]">{product.name}</a></h3>
               {product.short_description && <p className="mt-1 line-clamp-2 text-[9px] leading-4 text-[#888]">{product.short_description}</p>}
               <p className="mt-3 text-sm font-black">{formatPrice(Number(product.price), product.currency)}</p>
               {productRatings[product.id] && <p className="mt-1 text-[9px] font-bold text-[#95621b]">★ {productRatings[product.id].average_rating.toFixed(1)} · {productRatings[product.id].review_count} reviews</p>}
@@ -145,7 +145,7 @@ export default function SellerStorefront() {
         </section>
       </main>
 
-      <footer className="border-t border-black/[.06] bg-white px-4 py-7 text-center text-[10px] text-[#999]"><a href="/" className="font-extrabold tracking-wider text-[#181818]">MERCOVA</a> · Shop independently. Discover together.</footer>
+      <footer className="border-t border-black/[.06] bg-white px-4 py-7 text-center text-[10px] text-[#999]"><p>© {new Date().getFullYear()} {store.store_name}. All rights reserved.</p><a href="/" className="mt-2 inline-flex font-extrabold tracking-wider text-[#181818]">Powered by <span className="ml-1 text-[#D71920]">MERCOVA.</span></a></footer>
     </div>
   );
 }
