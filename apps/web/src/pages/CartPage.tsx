@@ -75,8 +75,13 @@ export default function CartPage() {
     !product || product.status !== 'published' || !product.is_active ||
     (product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity < line.quantity)
   );
-  const total = cartRows.reduce((sum, { line, product }) => sum + (product ? Number(product.price) * line.quantity : 0), 0);
-  const currency = cartRows.find(({ product }) => product)?.product?.currency ?? 'NGN';
+  const currencyTotals = cartRows.reduce<Record<string, number>>((totals, { line, product }) => {
+    if (product) {
+      const currencyCode = product.currency.trim().toUpperCase();
+      totals[currencyCode] = (totals[currencyCode] ?? 0) + Number(product.price) * line.quantity;
+    }
+    return totals;
+  }, {});
 
   function updateQuantity(productId: string, quantity: number) {
     setLines((current) => current.map((line) => line.product_id === productId
@@ -95,10 +100,6 @@ export default function CartPage() {
     if (!userId) { setAuthOpen(true); return; }
     if (!lines.length || hasUnavailable) {
       setError('Refresh your cart and remove unavailable products before placing your order.');
-      return;
-    }
-    if (cartRows.some(({ product }) => product && product.currency.trim() !== currency.trim())) {
-      setError('Your cart contains different currencies. Please place separate orders for products in the same currency.');
       return;
     }
     setBusy(true);
@@ -175,7 +176,7 @@ export default function CartPage() {
                 <label className="text-[11px] font-bold">Country<input required minLength={2} maxLength={80} value={country} onChange={(event) => setCountry(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" /></label>
                 <label className="text-[11px] font-bold">Note to seller (optional)<textarea rows={3} maxLength={1000} value={buyerNote} onChange={(event) => setBuyerNote(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Delivery directions or product preferences." /></label>
               </div>
-              <div className="mt-5 border-t border-black/[.06] pt-4"><div className="flex items-center justify-between"><span className="text-xs text-[#777]">Order total (before any delivery charge)</span><strong className="text-xl font-black">{formatMoney(total, currency)}</strong></div><p className="mt-2 text-[10px] leading-5 text-[#999]">The seller may contact you about delivery arrangements. Any additional delivery charge must be agreed directly with the seller before payment.</p></div>
+              <div className="mt-5 border-t border-black/[.06] pt-4"><div className="flex items-start justify-between gap-4"><span className="pt-1 text-xs text-[#777]">Order totals by currency</span><div className="text-right">{Object.entries(currencyTotals).map(([currencyCode, amount]) => <strong key={currencyCode} className="block text-lg font-black">{formatMoney(amount, currencyCode)}</strong>)}</div></div><p className="mt-2 text-[10px] leading-5 text-[#999]">The seller may contact you about delivery arrangements. Any additional delivery charge must be agreed directly with the seller before payment.</p></div>
               {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{error}</p>}
               {notice && <p role="status" className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{notice}</p>}
               <button disabled={busy || hasUnavailable || !lines.length} type="submit" className="mt-5 w-full rounded-full bg-[#D71920] px-5 py-4 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Creating your orders…' : !userId ? 'Sign in to place order' : 'Place order'}</button>
