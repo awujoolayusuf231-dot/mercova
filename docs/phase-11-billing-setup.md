@@ -39,12 +39,13 @@ Enable at least:
 
 - `charge.success`
 - `subscription.create`
-- `invoice.payment_success`
+- `invoice.create` (optional, for invoice visibility)
+- `invoice.update`
 - `invoice.payment_failed`
 - `subscription.not_renew`
 - `subscription.disable`
 
-The function verifies the modern `Paystack-Signature` header (timestamped HMAC-SHA512). It also supports the legacy `x-paystack-signature` header while the integration is being migrated.
+The function verifies the modern `Paystack-Signature` header (timestamped HMAC-SHA512). It also supports the legacy `x-paystack-signature` header while the integration is being migrated. Paystack's recurring subscription support uses card and, in Nigeria, direct debit authorizations; it does not make every one-time payment channel available for automatic renewals.
 
 ### Stripe events
 
@@ -71,6 +72,6 @@ Stripe webhook signatures are verified using the Stripe SDK against the raw requ
 
 - Stripe cancellation is scheduled for the end of the paid period.
 - Paystack cancellation disables the recurring subscription when the provider supplies the cancellation token.
-- Failed recurring payments receive a five-day public storefront visibility grace period. New listing uploads are blocked while the subscription is past due.
+- Failed recurring payments receive a five-day public storefront visibility grace period. New listing uploads are blocked while the subscription is past due. Paystack renewal events include `charge.success`, `invoice.payment_failed`, and `invoice.update`; each recurring successful charge is verified and added to payment history.
 - Payment records are idempotently stored by provider reference/event. Provider webhooks, not browser redirects, control subscription access.
 - Provider price changes invalidate the stored Paystack plan code so a new Paystack plan is created for the new amount at the next checkout.
