@@ -4,23 +4,31 @@ alter table public.seller_payment_settings
   add column if not exists account_name text,
   add column if not exists account_number text;
 
-do $
-begin
-  if not exists (
-    select 1 from pg_constraint
-    where conname = 'seller_payment_settings_bank_details_valid'
-      and conrelid = 'public.seller_payment_settings'::regclass
-  ) then
-    alter table public.seller_payment_settings
-      add constraint seller_payment_settings_bank_details_valid
-      check (
-        (bank_name is null and account_name is null and account_number is null)
-        or (
+DO $constraint$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'seller_payment_settings_bank_details_valid'
+      AND conrelid = 'public.seller_payment_settings'::regclass
+  ) THEN
+    ALTER TABLE public.seller_payment_settings
+      ADD CONSTRAINT seller_payment_settings_bank_details_valid
+      CHECK (
+        (bank_name IS NULL AND account_name IS NULL AND account_number IS NULL)
+        OR (
           length(trim(coalesce(bank_name,''))) >= 2
-          and length(trim(coalesce(account_name,''))) >= 2
-          and account_number ~ '^[0-9]{10}
-  add column if not exists payment_account_name_snapshot text,
-  add column if not exists payment_account_number_snapshot text;
+          AND length(trim(coalesce(account_name,''))) >= 2
+          AND account_number ~ '^[0-9]{10}$'
+        )
+      );
+  END IF;
+END;
+$constraint$;
+
+ALTER TABLE public.orders
+  ADD COLUMN IF NOT EXISTS payment_bank_name_snapshot text,
+  ADD COLUMN IF NOT EXISTS payment_account_name_snapshot text,
+  ADD COLUMN IF NOT EXISTS payment_account_number_snapshot text;
 
 create table if not exists public.order_payment_evidence (
   id uuid primary key default gen_random_uuid(),
