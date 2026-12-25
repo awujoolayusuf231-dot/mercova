@@ -95,7 +95,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
     setLoadingMore(true);
     const nextOffset = products.length;
     let query = supabase.from('products')
-      .select('id,name,slug,short_description,external_image_urls,price,compare_at_price,currency,stock_quantity,reserved_quantity,owner_id,owner_role,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
+      .select('id,name,slug,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,owner_id,owner_role,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
       .eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false })
       .range(nextOffset, nextOffset + PAGE_SIZE - 1);
     if (mode === 'category' && category) query = query.eq('category_id', category.id);
