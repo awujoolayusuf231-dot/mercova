@@ -25,6 +25,8 @@ export default function SellerStorefront() {
   const slug = decodeURIComponent(window.location.pathname.replace(/\/+$/, '').split('/').filter(Boolean).at(-1) ?? '');
   const [store, setStore] = useState<Store | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -34,8 +36,25 @@ export default function SellerStorefront() {
 
   useEffect(() => {
     let active = true;
+    let hasCachedStorefront = false;
+    try {
+      const cached = sessionStorage.getItem('mercova:storefront:' + slug);
+      if (cached) {
+        const snapshot = JSON.parse(cached) as { savedAt?: number; store?: Store; products?: Product[]; total?: number; sellerRating?: { average_rating: number; review_count: number } | null; productRatings?: Record<string, { average_rating: number; review_count: number }> };
+        if (snapshot.store && Array.isArray(snapshot.products)) {
+          hasCachedStorefront = true;
+          setStore(snapshot.store);
+          setProducts(snapshot.products);
+          setTotal(snapshot.total ?? snapshot.products.length);
+          setSellerRating(snapshot.sellerRating ?? null);
+          setProductRatings(snapshot.productRatings ?? {});
+          setLoading(false);
+          if (Date.now() - Number(snapshot.savedAt ?? 0) < 60000) return () => { active = false; };
+        }
+      }
+    } catch { /* ignore an invalid or unavailable cache */ }
     async function loadStorefront() {
-      setLoading(true);
+      if (!hasCachedStorefront) setLoading(true);
       setError('');
       const { data: storeData, error: storeError } = await supabase.from('seller_stores')
         .select('id,owner_id,store_name,slug,description,logo_url,banner_url,contact_phone,status')
@@ -53,34 +72,52 @@ export default function SellerStorefront() {
         return;
       }
       setStore(storeData as Store);
-      const { data: productData, error: productError } = await supabase.from('products')
-        .select('id,name,slug,short_description,external_image_url,price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order)')
+      const { data: productData, error: productError, count: productCount } = await supabase.from('products')
+        .select('id,name,slug,short_description,external_image_url,price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order)', { count: 'exact' })
         .eq('owner_id', storeData.owner_id)
         .eq('status', 'published')
         .eq('is_active', true)
         .order('published_at', { ascending: false })
-        .limit(120);
+        .range(0, 23);
       if (!active) return;
       if (productError) setError(productError.message);
       else {
         const rows = (productData ?? []) as unknown as Product[];
         setProducts(rows);
+        setTotal(productCount ?? rows.length);
         const [sellerRatingResult, productRatingResult] = await Promise.all([
           supabase.from('seller_review_summaries').select('seller_id,average_rating,review_count').eq('seller_id', storeData.owner_id).maybeSingle(),
           rows.length ? supabase.from('product_review_summaries').select('product_id,average_rating,review_count').in('product_id', rows.map((item) => item.id)) : Promise.resolve({ data: [], error: null }),
         ]);
-        if (!sellerRatingResult.error && sellerRatingResult.data) {
-          setSellerRating({ average_rating: Number(sellerRatingResult.data.average_rating), review_count: Number(sellerRatingResult.data.review_count) });
-        }
-        if (!productRatingResult.error) {
-          setProductRatings(Object.fromEntries((productRatingResult.data ?? []).map((row) => [row.product_id, { average_rating: Number(row.average_rating), review_count: Number(row.review_count) }])));
-        }
+        const nextSellerRating = !sellerRatingResult.error && sellerRatingResult.data ? { average_rating: Number(sellerRatingResult.data.average_rating), review_count: Number(sellerRatingResult.data.review_count) } : null;
+        const nextProductRatings = !productRatingResult.error ? Object.fromEntries((productRatingResult.data ?? []).map((row) => [row.product_id, { average_rating: Number(row.average_rating), review_count: Number(row.review_count) }])) : {};
+        setSellerRating(nextSellerRating);
+        setProductRatings(nextProductRatings);
+        try { sessionStorage.setItem('mercova:storefront:' + slug, JSON.stringify({ savedAt: Date.now(), store: storeData, products: rows, total: productCount ?? rows.length, sellerRating: nextSellerRating, productRatings: nextProductRatings })); } catch { /* cache is an enhancement only */ }
       }
       setLoading(false);
     }
     void loadStorefront();
     return () => { active = false; };
   }, [slug]);
+
+  async function loadMore() {
+    if (!store || loadingMore || products.length >= total) return;
+    setLoadingMore(true);
+    const from = products.length;
+    const { data, error: queryError } = await supabase.from('products')
+      .select('id,name,slug,short_description,external_image_url,price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order)')
+      .eq('owner_id', store.owner_id).eq('status', 'published').eq('is_active', true)
+      .order('published_at', { ascending: false }).range(from, from + 23);
+    if (queryError) setError(queryError.message);
+    else {
+      const rows = (data ?? []) as unknown as Product[];
+      setProducts((current) => [...current, ...rows]);
+      const { data: ratings } = rows.length ? await supabase.from('product_review_summaries').select('product_id,average_rating,review_count').in('product_id', rows.map((item) => item.id)) : { data: [] };
+      if (ratings) setProductRatings((current) => ({ ...current, ...Object.fromEntries(ratings.map((row) => [row.product_id, { average_rating: Number(row.average_rating), review_count: Number(row.review_count) }])) }));
+    }
+    setLoadingMore(false);
+  }
 
   const visibleProducts = useMemo(() => products.filter((product) =>
     (product.name + ' ' + (product.categories?.name ?? '') + ' ' + (product.short_description ?? '')).toLowerCase().includes(search.trim().toLowerCase())
@@ -129,7 +166,7 @@ export default function SellerStorefront() {
 
         <section id="products" className="scroll-mt-24 mt-9 sm:mt-12">
           <div className="flex flex-wrap items-end justify-between gap-4">
-            <div><p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">THE STORE COLLECTION</p><h2 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">Products from {store.store_name}<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888]">{products.length} published {products.length === 1 ? 'product' : 'products'}</p>{sellerRating && <p className="mt-1 text-[10px] font-bold text-[#95621b]">★ {sellerRating.average_rating.toFixed(1)} · {sellerRating.review_count} verified seller reviews</p>}</div>
+            <div><p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">THE STORE COLLECTION</p><h2 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">Products from {store.store_name}<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888]">{total} published {total === 1 ? 'product' : 'products'}</p>{sellerRating && <p className="mt-1 text-[10px] font-bold text-[#95621b]">★ {sellerRating.average_rating.toFixed(1)} · {sellerRating.review_count} verified seller reviews</p>}</div>
             <label className="flex w-full items-center gap-2 rounded-full border border-black/10 bg-white px-4 py-3 sm:max-w-[300px]"><span className="text-sm text-[#999]">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search this store" className="min-w-0 flex-1 bg-transparent text-xs outline-none" /></label>
           </div>
 
@@ -146,6 +183,7 @@ export default function SellerStorefront() {
               <button type="button" disabled={product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity <= 0} onClick={() => addToBag(product.id)} className="mt-3 w-full rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:cursor-not-allowed disabled:bg-[#ddd] disabled:text-[#777]">Add to bag</button>
             </article>)}
           </div> : <div className="mt-7 rounded-2xl border border-dashed border-black/15 bg-white p-10 text-center"><p className="text-sm font-bold">{search ? 'No matching products in this store.' : 'This store is getting ready.'}</p><p className="mt-2 text-xs text-[#888]">{search ? 'Try another product name or category.' : 'The seller has published the storefront but has not published any products yet.'}</p></div>}
+          {products.length < total && <div className="mt-8 text-center"><button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="rounded-full border border-black/15 bg-white px-7 py-3 text-xs font-extrabold disabled:opacity-50">{loadingMore ? 'Loading products…' : 'Load more products'}</button><p className="mt-2 text-[10px] text-[#999]">Showing {products.length} of {total} products</p></div>}
         </section>
       </main>
 

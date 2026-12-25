@@ -18,7 +18,7 @@ type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left
 type Category = { id: string; name: string; slug: string; image_url: string | null };
 type FeaturedStore = { id: string; store_name: string; slug: string; description: string; logo_url: string | null; banner_url: string | null };
 type Product = {
-  id: string; name: string; slug: string; short_description: string | null; description: string | null;
+  id: string; name: string; slug: string; short_description: string | null; external_image_url?: string | null; description: string | null;
   price: number; compare_at_price: number | null; currency: string; stock_quantity: number | null; reserved_quantity: number;
   category_id: string | null; categories: { name: string; slug?: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
@@ -50,7 +50,7 @@ function formatProductPrice(amount: number, currency: string) {
 
 function productImage(product: Product) {
   const firstImage = [...(product.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order)[0];
-  return firstImage ? supabase.storage.from('product-images').getPublicUrl(firstImage.storage_path).data.publicUrl : fallbackArtwork;
+  return firstImage ? supabase.storage.from('product-images').getPublicUrl(firstImage.storage_path).data.publicUrl : product.external_image_url || fallbackArtwork;
 }
 
 function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: string }) {
@@ -91,6 +91,8 @@ export default function App() {
   const [showSaved, setShowSaved] = useState(false);
   const [catalogueCategories, setCatalogueCategories] = useState<Category[]>([]);
   const [catalogueProducts, setCatalogueProducts] = useState<Product[]>([]);
+  const [catalogueTotal, setCatalogueTotal] = useState(0);
+  const [catalogueLoadingMore, setCatalogueLoadingMore] = useState(false);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
   const [catalogueError, setCatalogueError] = useState('');
   const [featuredStores, setFeaturedStores] = useState<FeaturedStore[]>([]);
@@ -141,7 +143,7 @@ export default function App() {
       setCatalogueError('');
       const [categoryResult, productResult, storesResult, ratingsResult] = await Promise.all([
         supabase.from('categories').select('id,name,slug,image_url').eq('is_active', true).order('sort_order', { ascending: true }),
-        supabase.from('products').select('id,name,slug,short_description,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)').eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).limit(60),
+        supabase.from('products').select('id,name,slug,short_description,external_image_url,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' }).eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).range(0, 23),
         supabase.from('seller_stores').select('id,store_name,slug,description,logo_url,banner_url').eq('status', 'published').eq('is_featured', true).order('featured_order', { ascending: true }).limit(8),
         supabase.from('product_review_summaries').select('product_id,average_rating,review_count'),
       ]);
@@ -150,6 +152,7 @@ export default function App() {
       else {
         setCatalogueCategories((categoryResult.data ?? []) as Category[]);
         setCatalogueProducts((productResult.data ?? []) as unknown as Product[]);
+        setCatalogueTotal(productResult.count ?? productResult.data?.length ?? 0);
       }
       if (!storesResult.error) setFeaturedStores((storesResult.data ?? []) as FeaturedStore[]);
       if (!ratingsResult.error) {
@@ -185,6 +188,17 @@ export default function App() {
   function addProductToCart(productId: string) {
     const next = addCartLine(productId);
     setCartCount(next.reduce((sum, item) => sum + item.quantity, 0));
+  }
+  async function loadMoreHomeProducts() {
+    if (catalogueLoadingMore || catalogueProducts.length >= catalogueTotal) return;
+    setCatalogueLoadingMore(true);
+    const from = catalogueProducts.length;
+    const { data, error } = await supabase.from('products')
+      .select('id,name,slug,short_description,external_image_url,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
+      .eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).range(from, from + 23);
+    if (error) setCatalogueError(error.message);
+    else setCatalogueProducts((current) => [...current, ...((data ?? []) as unknown as Product[])]);
+    setCatalogueLoadingMore(false);
   }
   function scrollProducts(direction: 'left' | 'right') { productRail.current?.scrollBy({ left: direction === 'left' ? -310 : 310, behavior: 'smooth' }); }
   function runSearch() { document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' }); }
@@ -260,6 +274,7 @@ export default function App() {
               {catalogueLoading && <div className="w-full rounded-2xl bg-white px-5 py-12 text-center text-xs text-[#888] sm:col-span-3 xl:col-span-5">Loading published products…</div>}
               {catalogueError && <div role="alert" className="w-full rounded-2xl bg-red-50 px-5 py-5 text-center text-xs text-red-700 sm:col-span-3 xl:col-span-5">{catalogueError}</div>}
             </div>
+            {!catalogueLoading && catalogueProducts.length < catalogueTotal && <div className="mt-8 text-center"><button type="button" onClick={() => void loadMoreHomeProducts()} disabled={catalogueLoadingMore} className="rounded-full border border-black/15 bg-white px-7 py-3 text-xs font-extrabold transition hover:border-[#D71920] disabled:opacity-50">{catalogueLoadingMore ? 'Loading products…' : 'Load more products'}</button><p className="mt-2 text-[9px] text-[#999]">Showing {catalogueProducts.length} of {catalogueTotal} published products</p></div>}
             <p className="mt-2 text-center text-[9px] text-[#aaa]">Only live, published listings from Mercova sellers appear here.</p>
           </div>
         </section>

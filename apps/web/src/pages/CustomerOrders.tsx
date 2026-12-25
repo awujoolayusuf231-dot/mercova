@@ -134,6 +134,8 @@ export default function CustomerOrders() {
   const [loading, setLoading] = useState(true);
   const [authOpen, setAuthOpen] = useState(false);
   const [orders, setOrders] = useState<MarketplaceOrder[]>([]);
+  const [totalOrders, setTotalOrders] = useState(0);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [paymentMethods, setPaymentMethods] = useState<Record<string, string>>({});
@@ -153,16 +155,17 @@ export default function CustomerOrders() {
       return;
     }
     setUserId(auth.user.id);
-    const { data, error: loadError } = await supabase
+    const { data, error: loadError, count } = await supabase
       .from('orders')
-      .select('*,order_items(*),order_events(id,event_type,from_status,to_status,note,created_at),seller_reviews(id)')
+      .select('*,order_items(*),order_events(id,event_type,from_status,to_status,note,created_at),seller_reviews(id)', { count: 'exact' })
       .eq('buyer_id', auth.user.id)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .range(0, 19);
     if (loadError) setError(loadError.message);
     else {
       const rows = (data ?? []) as unknown as MarketplaceOrder[];
       setOrders(rows);
+      setTotalOrders(count ?? rows.length);
       setPaymentMethods((current) => {
         const next = { ...current };
         for (const order of rows) next[order.id] ??= order.payment_methods_snapshot?.[0] ?? 'bank_transfer';
@@ -173,6 +176,19 @@ export default function CustomerOrders() {
   }, []);
 
   useEffect(() => { void loadOrders(); }, [loadOrders]);
+
+  async function loadMoreOrders() {
+    if (loadingMoreOrders || orders.length >= totalOrders) return;
+    setLoadingMoreOrders(true);
+    const from = orders.length;
+    const { data, error: queryError } = await supabase.from('orders')
+      .select('*,order_items(*),order_events(id,event_type,from_status,to_status,note,created_at),seller_reviews(id)')
+      .eq('buyer_id', userId)
+      .order('created_at', { ascending: false }).range(from, from + 19);
+    if (queryError) setError(queryError.message);
+    else setOrders((current) => [...current, ...((data ?? []) as unknown as MarketplaceOrder[])]);
+    setLoadingMoreOrders(false);
+  }
 
   async function runAction(orderId: string, action: () => PromiseLike<{ error: { message: string } | null }>) {
     setBusyId(orderId);
@@ -287,6 +303,7 @@ export default function CustomerOrders() {
               </div>
             </article>;
           })}</div>}
+        {orders.length < totalOrders && <div className="mt-8 text-center"><button type="button" onClick={() => void loadMoreOrders()} disabled={loadingMoreOrders} className="rounded-full border border-black/15 bg-white px-7 py-3 text-xs font-extrabold disabled:opacity-50">{loadingMoreOrders ? 'Loading orders…' : 'Load more orders'}</button><p className="mt-2 text-[10px] text-[#999]">Showing {orders.length} of {totalOrders} orders</p></div>}
       </main>
     </div>
   );
