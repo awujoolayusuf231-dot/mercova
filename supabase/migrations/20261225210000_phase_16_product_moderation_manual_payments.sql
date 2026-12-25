@@ -209,7 +209,11 @@ begin
       if not found or length(trim(coalesce(v_instructions,''))) < 20 then
         raise exception 'A seller in your cart has not enabled payment instructions yet. Please contact the seller or try again later.' using errcode = '23514';
       end if;
-      if 'bank_transfer' = any(v_payment_methods) and (length(trim(coalesce(v_bank_name,''))) < 2 or length(trim(coalesce(v_account_name,''))) < 2 or coalesce(v_account_number,'') !~ '^\\d{10}
+      if 'bank_transfer' = any(v_payment_methods) and (length(trim(coalesce(v_bank_name,''))) < 2 or length(trim(coalesce(v_account_name,''))) < 2 or coalesce(v_account_number,'') !~ '^[0-9]{10}$') then
+        raise exception 'A seller must complete valid bank account details before accepting bank-transfer orders.' using errcode = '23514';
+      end if;
+
+      insert into public.orders (
         checkout_id, buyer_id, seller_id, seller_store_id, seller_store_name_snapshot,
         currency, shipping_address, buyer_note, payment_instructions_snapshot,
         payment_contact_snapshot, payment_methods_snapshot, payment_bank_name_snapshot,
@@ -219,67 +223,6 @@ begin
         upper(trim(v_product.currency)), p_shipping_address, nullif(trim(coalesce(p_buyer_note,'')),''),
         v_instructions, v_payment_contact, v_payment_methods, v_bank_name,
         v_account_name, v_account_number
-      ) returning id, order_number into v_order_id, v_order_number;
-
-      v_group_subtotal := 0;
-      v_group_seller_id := v_product.owner_id;
-      v_group_currency := trim(v_product.currency);
-      v_previous_group_key := v_group_key;
-    end if;
-
-    insert into public.order_items (
-      order_id, product_id, product_name_snapshot, product_slug_snapshot,
-      product_sku_snapshot, product_image_path_snapshot, quantity, unit_price,
-      line_total, inventory_reserved
-    ) values (
-      v_order_id, v_product.id, v_product.name, v_product.slug, v_product.sku,
-      v_product.image_path, v_product.quantity, v_product.price,
-      round(v_product.price * v_product.quantity, 2), v_product.stock_quantity is not null
-    );
-
-    if v_product.stock_quantity is not null then
-      update public.products
-      set reserved_quantity = reserved_quantity + v_product.quantity
-      where id = v_product.id;
-    end if;
-
-    v_group_subtotal := v_group_subtotal + round(v_product.price * v_product.quantity, 2);
-    update public.orders
-    set subtotal = v_group_subtotal, total_amount = v_group_subtotal
-    where id = v_order_id;
-  end loop;
-
-  if v_processed <> v_requested then
-    raise exception 'One or more products in your cart are no longer available. Refresh your cart.' using errcode = '23514';
-  end if;
-  if v_order_id is null then raise exception 'Your cart could not be converted into an order.' using errcode = '23514'; end if;
-
-  v_result := v_result || jsonb_build_array(jsonb_build_object(
-    'id', v_order_id, 'order_number', v_order_number, 'seller_id', (select o.seller_id from public.orders o where o.id = v_order_id),
-    'seller_name', (select o.seller_store_name_snapshot from public.orders o where o.id = v_order_id),
-    'currency', (select trim(o.currency) from public.orders o where o.id = v_order_id),
-    'total_amount', v_group_subtotal, 'status', 'pending_payment'
-  ));
-
-  insert into public.order_events(order_id, actor_id, event_type, to_status, note)
-  select o.id, v_buyer, 'order_created', 'pending_payment', 'Customer placed an order.'
-  from public.orders o where o.buyer_id = v_buyer and o.checkout_id = p_checkout_id;
-
-  return jsonb_build_object('orders', v_result, 'reused', false);
-end;
-$function$
-) then
-        raise exception 'A seller must complete valid bank account details before accepting bank-transfer orders.' using errcode = '23514';
-      end if;
-
-      insert into public.orders (
-        checkout_id, buyer_id, seller_id, seller_store_id, seller_store_name_snapshot,
-        currency, shipping_address, buyer_note, payment_instructions_snapshot,
-        payment_contact_snapshot, payment_methods_snapshot
-      ) values (
-        p_checkout_id, v_buyer, v_product.owner_id, v_store_id, coalesce(v_store_name,'Mercova'),
-        upper(trim(v_product.currency)), p_shipping_address, nullif(trim(coalesce(p_buyer_note,'')),''),
-        v_instructions, v_payment_contact, v_payment_methods
       ) returning id, order_number into v_order_id, v_order_number;
 
       v_group_subtotal := 0;
