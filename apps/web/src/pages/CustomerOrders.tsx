@@ -25,8 +25,12 @@ type MarketplaceOrder = {
   total_amount: number;
   shipping_address: Record<string, string>;
   buyer_note: string | null;
+  seller_note: string | null;
   payment_instructions_snapshot: string;
   payment_contact_snapshot: string | null;
+  payment_bank_name_snapshot: string | null;
+  payment_account_name_snapshot: string | null;
+  payment_account_number_snapshot: string | null;
   payment_methods_snapshot: string[];
   payment_method: string | null;
   payment_reference: string | null;
@@ -39,6 +43,7 @@ type MarketplaceOrder = {
   payment_expires_at: string;
   order_items: OrderItem[];
   order_events: OrderEvent[];
+  order_payment_evidence: { id: string; storage_path: string; created_at: string }[];
   seller_reviews: { id: string } | null;
 };
 
@@ -141,6 +146,7 @@ export default function CustomerOrders() {
   const [paymentMethods, setPaymentMethods] = useState<Record<string, string>>({});
   const [paymentReferences, setPaymentReferences] = useState<Record<string, string>>({});
   const [paymentNotes, setPaymentNotes] = useState<Record<string, string>>({});
+  const [paymentProofFiles, setPaymentProofFiles] = useState<Record<string, File | undefined>>({});
   const [cancelReasons, setCancelReasons] = useState<Record<string, string>>({});
   const [disputeReasons, setDisputeReasons] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -157,7 +163,7 @@ export default function CustomerOrders() {
     setUserId(auth.user.id);
     const { data, error: loadError, count } = await supabase
       .from('orders')
-      .select('*,order_items(*),order_events(id,event_type,from_status,to_status,note,created_at),seller_reviews(id)', { count: 'exact' })
+      .select('*,order_items(*),order_events(id,event_type,from_status,to_status,note,created_at),order_payment_evidence(id,storage_path,created_at),seller_reviews(id)', { count: 'exact' })
       .eq('buyer_id', auth.user.id)
       .order('created_at', { ascending: false })
       .range(0, 19);
@@ -199,14 +205,43 @@ export default function CustomerOrders() {
     setBusyId('');
   }
 
+  async function openPaymentEvidence(path: string) {
+    const { data, error: signedError } = await supabase.storage.from('payment-evidence').createSignedUrl(path, 300);
+    if (signedError || !data?.signedUrl) { setError(signedError?.message || 'The receipt could not be opened.'); return; }
+    window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+  }
+
   async function reportPayment(event: FormEvent<HTMLFormElement>, order: MarketplaceOrder) {
     event.preventDefault();
-    await runAction(order.id, async () => await supabase.rpc('report_marketplace_order_payment', {
+    const method = paymentMethods[order.id] ?? order.payment_methods_snapshot[0];
+    const file = paymentProofFiles[order.id];
+    if (method === 'bank_transfer' && !file) { setError('Upload your bank transfer receipt before reporting payment.'); return; }
+    setBusyId(order.id); setError('');
+    let uploadedPath: string | null = null;
+    if (file) {
+      const extension = file.type === 'application/pdf' ? 'pdf' : file.type.split('/')[1];
+      uploadedPath = `${order.id}/${userId}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await supabase.storage.from('payment-evidence').upload(uploadedPath, file, {
+        cacheControl: '3600', upsert: false, contentType: file.type,
+      });
+      if (uploadError) { setError(uploadError.message); setBusyId(''); return; }
+    }
+    const { error: reportError } = await supabase.rpc('report_marketplace_order_payment', {
       p_order_id: order.id,
-      p_payment_method: paymentMethods[order.id] ?? order.payment_methods_snapshot[0],
+      p_payment_method: method,
       p_payment_reference: paymentReferences[order.id]?.trim() || null,
       p_note: paymentNotes[order.id]?.trim() || null,
-    }));
+      p_payment_proof_path: uploadedPath,
+    });
+    if (reportError) {
+      // Keep the private upload on an uncertain RPC outcome; the server may have committed
+      // the evidence row even if the client lost the response. Unlinked files remain private.
+      setError(reportError.message);
+    } else {
+      setPaymentProofFiles((current) => ({ ...current, [order.id]: undefined }));
+      await loadOrders();
+    }
+    setBusyId('');
   }
 
   async function cancelOrder(event: FormEvent<HTMLFormElement>, order: MarketplaceOrder) {
@@ -256,7 +291,7 @@ export default function CustomerOrders() {
             const busy = busyId === order.id;
             const canReport = order.status === 'pending_payment' && ['unpaid','rejected'].includes(order.payment_status);
             const canCancel = canReport;
-            const canDispute = ['payment_reported','paid','processing','shipped','delivered'].includes(order.status);
+            const canDispute = ['payment_reported','paid','processing','shipped','delivered'].includes(order.status) || (order.status === 'pending_payment' && order.payment_status === 'rejected');
             const reviewed = Boolean(order.seller_reviews?.id);
             return <article key={order.id} className="overflow-hidden rounded-[1.6rem] border border-black/[.05] bg-white shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-black/[.05] p-5 sm:p-6">
@@ -276,17 +311,19 @@ export default function CustomerOrders() {
                     <div><p className="font-extrabold">Order activity</p><div className="mt-2 space-y-2">{(order.order_events ?? []).map((item) => <div key={item.id} className="border-l-2 border-[#D71920]/30 pl-3"><p className="font-bold">{item.event_type.replace(/_/g,' ')}</p><p className="mt-0.5 text-[10px] text-[#999]">{new Date(item.created_at).toLocaleString()}</p>{item.note && <p className="mt-1 text-[10px] leading-5 text-[#777]">{item.note}</p>}</div>)}</div></div>
                   </div>}
                   {order.tracking_carrier && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-xs"><p className="font-extrabold text-blue-900">Shipment tracking</p><p className="mt-1 text-blue-800">{order.tracking_carrier} · {order.tracking_number}</p>{order.tracking_url && <a className="mt-2 inline-block font-bold text-blue-900 underline" href={order.tracking_url} target="_blank" rel="noreferrer">Open tracking page ↗</a>}</div>}
+                  {order.payment_status === 'rejected' && <div className="mt-4 rounded-xl border border-red-100 bg-red-50 p-4 text-xs leading-5 text-red-900"><p className="font-extrabold">Seller could not verify this payment</p><p className="mt-1">{order.seller_note || 'Please check your transfer details and contact the seller if you believe the payment was received.'}</p>{(order.order_payment_evidence ?? []).map((evidence) => <button key={evidence.id} type="button" onClick={() => void openPaymentEvidence(evidence.storage_path)} className="mt-2 mr-2 rounded-full border border-red-200 bg-white px-3 py-2 text-[10px] font-bold">View previous receipt ↗</button>)}</div>}
                   {canReport && <form onSubmit={(event) => void reportPayment(event, order)} className="mt-5 rounded-2xl border border-black/[.06] p-4">
                     <p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">PAY THE SELLER DIRECTLY</p><p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-[#555]">{order.payment_instructions_snapshot}</p>
                     <p className="mt-2 text-[10px] font-bold text-[#95621b]">Payment window closes: {new Date(order.payment_expires_at).toLocaleString()}</p>
                     {order.payment_contact_snapshot && <p className="mt-2 text-xs font-bold">Seller payment contact: {order.payment_contact_snapshot}</p>}
                     <label className="mt-4 block text-xs font-bold">Payment method<select value={paymentMethods[order.id] ?? order.payment_methods_snapshot[0]} onChange={(event) => setPaymentMethods((current) => ({ ...current, [order.id]: event.target.value }))} className="mt-2 w-full max-w-sm rounded-xl border border-black/10 bg-white px-3 py-3 text-sm">{order.payment_methods_snapshot.map((method) => <option key={method} value={method}>{methodLabels[method] ?? method}</option>)}</select></label>
                     {(paymentMethods[order.id] ?? order.payment_methods_snapshot[0]) === 'bank_transfer' && <label className="mt-3 block text-xs font-bold">Bank transfer reference<input required minLength={3} maxLength={120} value={paymentReferences[order.id] ?? ''} onChange={(event) => setPaymentReferences((current) => ({ ...current, [order.id]: event.target.value }))} className="mt-2 w-full max-w-sm rounded-xl border border-black/10 px-3 py-3 text-sm" placeholder="Enter the bank transfer narration/reference" /></label>}
+                    <label className="mt-3 block text-xs font-bold">Payment receipt {((paymentMethods[order.id] ?? order.payment_methods_snapshot[0]) === 'bank_transfer') ? '(required)' : '(optional)'}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required={(paymentMethods[order.id] ?? order.payment_methods_snapshot[0]) === 'bank_transfer'} onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; if (!['image/jpeg','image/png','image/webp','application/pdf'].includes(file.type) || file.size > 8 * 1024 * 1024) { setError('Receipt must be JPG, PNG, WebP or PDF and no larger than 8 MB.'); event.target.value = ''; return; } setPaymentProofFiles((current) => ({ ...current, [order.id]: file })); setError(''); }} className="mt-2 block w-full text-xs" /><span className="mt-1 block text-[10px] font-normal text-[#888]">Accepted: JPG, PNG, WebP or PDF. Maximum 8 MB.</span>{paymentProofFiles[order.id] && <span className="mt-1 block text-[10px] text-green-700">{paymentProofFiles[order.id]?.name}</span>}</label>
                     <label className="mt-3 block text-xs font-bold">Note to seller (optional)<textarea value={paymentNotes[order.id] ?? ''} onChange={(event) => setPaymentNotes((current) => ({ ...current, [order.id]: event.target.value }))} maxLength={1000} rows={2} className="mt-2 w-full rounded-xl border border-black/10 px-3 py-3 text-sm font-normal" placeholder="Any information that helps the seller verify your payment." /></label>
                     <p className="mt-3 text-[10px] leading-5 text-[#999]">Only report payment after you have actually paid. The seller must verify receipt before fulfilment can begin.</p>
                     <button disabled={busy} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">{busy ? 'Submitting…' : 'I have paid this seller'}</button>
                   </form>}
-                  {order.status === 'payment_reported' && <div className="mt-4 rounded-xl bg-amber-50 p-4 text-xs leading-6 text-amber-900">Your payment report has been sent. The seller must confirm receipt before preparing your order. Reported method: {methodLabels[order.payment_method ?? ''] ?? order.payment_method}.</div>}
+                  {order.status === 'payment_reported' && <div className="mt-4 rounded-xl bg-amber-50 p-4 text-xs leading-6 text-amber-900"><p className="font-bold">Your payment report has been sent. The seller must confirm receipt before preparing your order.</p><p className="mt-1">Reported method: {methodLabels[order.payment_method ?? ''] ?? order.payment_method}.</p>{(order.order_payment_evidence ?? []).map((evidence) => <button key={evidence.id} type="button" onClick={() => void openPaymentEvidence(evidence.storage_path)} className="mt-2 mr-2 rounded-full border border-amber-300 bg-white px-3 py-2 text-[10px] font-bold">View uploaded receipt ↗</button>)}</div>}
                   {['paid','processing','shipped','delivered'].includes(order.status) && <div className="mt-4 rounded-xl bg-green-50 p-4 text-xs leading-6 text-green-900">{order.status === 'shipped' || order.status === 'delivered' ? 'Your order is on its way. Confirm receipt only after you have received the goods.' : 'The seller has confirmed payment and can now prepare your order.'}</div>}
                   {canCancel && <form onSubmit={(event) => void cancelOrder(event, order)} className="mt-4 flex flex-wrap items-end gap-2"><label className="min-w-[200px] flex-1 text-[10px] font-bold text-[#777]">Cancellation reason<input value={cancelReasons[order.id] ?? ''} onChange={(event) => setCancelReasons((current) => ({ ...current, [order.id]: event.target.value }))} maxLength={1000} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" placeholder="Reason (optional)" /></label><button disabled={busy} className="rounded-full border border-red-200 px-4 py-2.5 text-[10px] font-bold text-[#D71920] disabled:opacity-50">Cancel unpaid order</button></form>}
                   {['shipped','delivered'].includes(order.status) && <button type="button" disabled={busy} onClick={() => void confirmReceived(order)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">I have received this order</button>}

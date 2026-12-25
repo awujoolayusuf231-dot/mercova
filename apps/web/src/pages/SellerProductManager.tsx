@@ -188,7 +188,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     }
 
     setNotice(editing.status === 'published'
-      ? 'Published product updated. Your storefront now shows the latest changes.'
+      ? 'Product changes saved and submitted for admin review. The listing will be hidden until it is approved again.'
       : 'Product changes saved. Its current publication status has been preserved.');
     setEditing(null);
     setNewPhotos([]);
@@ -213,7 +213,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
 
   return (
     <div className="mt-8 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">YOUR MERCOVA INVENTORY</p><p className="mt-1 text-xs text-[#777]">Manual listings and CJ imports are managed together here. Published edits go live immediately.</p></div><button type="button" onClick={() => void load()} className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">Refresh inventory</button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">YOUR MERCOVA INVENTORY</p><p className="mt-1 text-xs text-[#777]">Manual listings and CJ imports are managed together here. New listings and material edits require Mercova approval before appearing publicly.</p></div><button type="button" onClick={() => void load()} className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">Refresh inventory</button></div>
       {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{error}</p>}
       {notice && <p role="status" className="rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{notice}</p>}
       {editing && <form onSubmit={save} className="rounded-2xl border border-black/[.06] bg-white p-5 shadow-sm sm:p-7">

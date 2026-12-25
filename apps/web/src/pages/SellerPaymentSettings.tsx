@@ -5,6 +5,9 @@ type SettingsRow = {
   owner_id: string;
   payment_instructions: string;
   payment_contact: string | null;
+  bank_name: string | null;
+  account_name: string | null;
+  account_number: string | null;
   preferred_methods: string[];
   is_enabled: boolean;
 };
@@ -16,6 +19,9 @@ const methods = [
 export default function SellerPaymentSettings({ ownerId }: { ownerId: string }) {
   const [instructions, setInstructions] = useState('');
   const [contact, setContact] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
   const [selectedMethods, setSelectedMethods] = useState<string[]>(['bank_transfer']);
   const [enabled, setEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -27,7 +33,7 @@ export default function SellerPaymentSettings({ ownerId }: { ownerId: string }) 
     let active = true;
     async function load() {
       const { data, error: loadError } = await supabase.from('seller_payment_settings')
-        .select('owner_id,payment_instructions,payment_contact,preferred_methods,is_enabled')
+        .select('owner_id,payment_instructions,payment_contact,bank_name,account_name,account_number,preferred_methods,is_enabled')
         .eq('owner_id', ownerId).maybeSingle();
       if (!active) return;
       if (loadError) setError(loadError.message);
@@ -35,6 +41,9 @@ export default function SellerPaymentSettings({ ownerId }: { ownerId: string }) 
         const row = data as SettingsRow;
         setInstructions(row.payment_instructions);
         setContact(row.payment_contact ?? '');
+        setBankName(row.bank_name ?? '');
+        setAccountName(row.account_name ?? '');
+        setAccountNumber(row.account_number ?? '');
         setSelectedMethods(row.preferred_methods ?? ['bank_transfer']);
         setEnabled(row.is_enabled);
       }
@@ -63,11 +72,18 @@ export default function SellerPaymentSettings({ ownerId }: { ownerId: string }) 
       setError('Select at least one payment method.');
       return;
     }
+    if (selectedMethods.includes('bank_transfer') && (bankName.trim().length < 2 || accountName.trim().length < 2 || !/^[0-9]{10}$/.test(accountNumber.trim()))) {
+      setError('For bank transfer, enter the bank name, account name and valid 10-digit account number.');
+      return;
+    }
     setSaving(true);
     const { error: saveError } = await supabase.from('seller_payment_settings').upsert({
       owner_id: ownerId,
       payment_instructions: clean,
       payment_contact: contact.trim() || null,
+      bank_name: selectedMethods.includes('bank_transfer') ? bankName.trim() : null,
+      account_name: selectedMethods.includes('bank_transfer') ? accountName.trim() : null,
+      account_number: selectedMethods.includes('bank_transfer') ? accountNumber.trim() : null,
       preferred_methods: selectedMethods,
       is_enabled: enabled,
     }, { onConflict: 'owner_id' });
@@ -88,6 +104,7 @@ export default function SellerPaymentSettings({ ownerId }: { ownerId: string }) 
       <label className="mt-7 block text-xs font-bold">Payment instructions <span className="font-normal text-[#888]">(20–2,000 characters)</span>
         <textarea required minLength={20} maxLength={2000} rows={6} value={instructions} onChange={(event) => setInstructions(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm font-normal leading-6 outline-none focus:border-[#D71920]" placeholder="For bank transfer, enter your bank name, account name, account number and any instructions the buyer should follow. For other methods, explain clearly how payment is collected." />
       </label>
+      {selectedMethods.includes('bank_transfer') && <div className="mt-5 grid gap-3 rounded-xl border border-black/10 bg-[#fafafa] p-4 sm:grid-cols-3"><p className="text-xs font-extrabold sm:col-span-3">Bank account details shown to buyers</p><label className="text-xs font-bold">Bank name<input required value={bankName} onChange={(event) => setBankName(event.target.value)} maxLength={100} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-3 py-3 text-sm font-normal" placeholder="e.g. Access Bank" /></label><label className="text-xs font-bold">Account name<input required value={accountName} onChange={(event) => setAccountName(event.target.value)} maxLength={120} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-3 py-3 text-sm font-normal" placeholder="Name on bank account" /></label><label className="text-xs font-bold">Account number<input required inputMode="numeric" pattern="[0-9]{10}" value={accountNumber} onChange={(event) => setAccountNumber(event.target.value.replace(/[^0-9]/g, '').slice(0,10))} maxLength={10} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-3 py-3 text-sm font-normal" placeholder="10-digit account number" /></label></div>}
       <label className="mt-4 block text-xs font-bold">Payment contact (optional)<input maxLength={80} value={contact} onChange={(event) => setContact(event.target.value)} className="mt-2 w-full max-w-md rounded-xl border border-black/10 px-4 py-3 text-sm font-normal outline-none focus:border-[#D71920]" placeholder="Phone or WhatsApp number for payment questions" /></label>
       <div className="mt-7">
         <p className="text-xs font-extrabold">Payment methods you accept</p>
