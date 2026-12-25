@@ -289,7 +289,7 @@ export default function CustomerOrders() {
             const busy = busyId === order.id;
             const canReport = order.status === 'pending_payment' && ['unpaid','rejected'].includes(order.payment_status);
             const canCancel = canReport;
-            const canDispute = ['payment_reported','paid','processing','shipped','delivered'].includes(order.status);
+            const canDispute = ['payment_reported','paid','processing','shipped','delivered'].includes(order.status) || (order.status === 'pending_payment' && order.payment_status === 'rejected');
             const reviewed = Boolean(order.seller_reviews?.id);
             return <article key={order.id} className="overflow-hidden rounded-[1.6rem] border border-black/[.05] bg-white shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-black/[.05] p-5 sm:p-6">
