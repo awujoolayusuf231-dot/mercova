@@ -39,6 +39,8 @@ create table if not exists public.order_payment_evidence (
   created_at timestamptz not null default now(),
   constraint order_payment_evidence_path_check check (length(storage_path) between 10 and 500)
 );
+create index if not exists order_payment_evidence_order_created_idx
+  on public.order_payment_evidence(order_id, created_at desc);
 comment on table public.order_payment_evidence is 'Private, append-only receipt evidence submitted by buyers for manual seller payment verification and dispute resolution.';
 alter table public.order_payment_evidence enable row level security;
 revoke all on public.order_payment_evidence from anon, authenticated;
