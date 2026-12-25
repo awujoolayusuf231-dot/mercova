@@ -414,9 +414,9 @@ begin
 
   select count(*)::integer into v_requested
   from (
-    select x.product_id
+    select x.product_id, x.variant_id
     from jsonb_to_recordset(p_items) as x(product_id uuid, quantity integer, variant_id uuid)
-    group by x.product_id
+    group by x.product_id, x.variant_id
   ) requested;
 
   for v_product in
