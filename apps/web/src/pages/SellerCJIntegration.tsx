@@ -253,7 +253,16 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         variant_data: item.variant_data ?? [],
       });
       if (sourceError) throw sourceError;
-      setNotice(item.title + ' has been added to My Products as a draft. Edit the listing and submit it for Mercova review when ready.');
+      let imageNotice = '';
+      if (images.length) {
+        try {
+          const mirrored = await invokeSupplier<{ images: number }>({ action: 'mirror_images', productId, imageUrls: images });
+          imageNotice = ' ' + mirrored.images + ' product images were copied into Mercova storage.';
+        } catch {
+          imageNotice = ' The primary CJ image remains as a fallback; some gallery images could not be copied.';
+        }
+      }
+      setNotice(item.title + ' has been added to My Products as a draft. ' + detailDescription.length + ' description characters and ' + variants.length + ' variants were imported.' + imageNotice + ' Edit the listing and submit it for Mercova review when ready.');
       setPublishingItemId(null);
       setManualSellingPrice('');
       onProductCreated?.();
