@@ -29,6 +29,7 @@ export default function SellerDashboard() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<SellerProduct[]>([]);
   const [subscription, setSubscription] = useState<SellerSubscription | null>(null);
+  const [storefrontSlug, setStorefrontSlug] = useState<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [section, setSection] = useState<'overview' | 'products' | 'add' | 'store' | 'plans' | 'payment'>('overview');
   const [applicationRole, setApplicationRole] = useState<SellerRole>('vendor');
@@ -73,6 +74,7 @@ export default function SellerDashboard() {
       setApplication(null);
       setProducts([]);
       setSubscription(null);
+      setStorefrontSlug(null);
       setLoading(false);
       return;
     }
@@ -80,10 +82,11 @@ export default function SellerDashboard() {
     const user = authData.user;
     setUserId(user.id);
     setEmail(user.email ?? '');
-    const [roleResult, applicationResult, subscriptionResult] = await Promise.all([
+    const [roleResult, applicationResult, subscriptionResult, storefrontResult] = await Promise.all([
       supabase.from('user_roles').select('role').eq('user_id', user.id).eq('status', 'active').in('role', ['vendor', 'supplier']),
       supabase.from('role_applications').select('id,requested_role,business_name,status,created_at,admin_note').eq('user_id', user.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('seller_subscriptions').select('status,current_period_end,plan:subscription_plans(name,slug,max_products)').eq('owner_id', user.id).maybeSingle(),
+      supabase.from('seller_stores').select('slug,status').eq('owner_id', user.id).maybeSingle(),
     ]);
     if (roleResult.error) {
       setAppError(roleResult.error.message);
@@ -94,6 +97,8 @@ export default function SellerDashboard() {
     setRole(activeRole ?? null);
     setApplication((applicationResult.data as RoleApplication | null) ?? null);
     setSubscription((subscriptionResult.data ?? null) as unknown as SellerSubscription | null);
+    setStorefrontSlug(storefrontResult.data?.status === 'published' && storefrontResult.data.slug ? storefrontResult.data.slug : null);
+    if (storefrontResult.error) setProductError(storefrontResult.error.message);
     if (subscriptionResult.error) setProductError(subscriptionResult.error.message);
 
     if (activeRole) {
@@ -307,7 +312,7 @@ export default function SellerDashboard() {
       </aside>
 
       <main className="min-w-0 flex-1 p-4 sm:p-7 lg:ml-64 lg:p-10">
-        <header className="seller-workspace-header sticky top-[174px] z-40 -mx-4 border-b border-black/[.06] bg-[#f6f6f7]/95 px-4 py-3 backdrop-blur-xl sm:-mx-7 sm:px-7 lg:sticky lg:top-0 lg:z-40 lg:mx-0 lg:border-b lg:border-black/[.06] lg:bg-[#f6f6f7]/95 lg:px-0 lg:py-4 lg:backdrop-blur-xl flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA BUSINESS</p><h1 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">{section === 'overview' ? 'Your workspace' : section === 'products' ? 'My products' : section === 'add' ? 'Add a product' : section === 'store' ? 'My storefront' : section === 'payment' ? 'Payment settings' : 'Plans & billing'}<span className="text-[#D71920]">.</span></h1><p className="mt-2 text-sm text-[#777]">Manage your Mercova listings and submissions.</p></div><div className="flex gap-2"><a href="/" className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">View storefront ↗</a><button type="button" onClick={() => { if (userId) void loadProducts(userId); }} className="rounded-full bg-[#D71920] px-4 py-2.5 text-xs font-bold text-white">Refresh</button></div></header>
+        <header className="seller-workspace-header sticky top-[174px] z-40 -mx-4 border-b border-black/[.06] bg-[#f6f6f7]/95 px-4 py-3 backdrop-blur-xl sm:-mx-7 sm:px-7 lg:sticky lg:top-0 lg:z-40 lg:mx-0 lg:border-b lg:border-black/[.06] lg:bg-[#f6f6f7]/95 lg:px-0 lg:py-4 lg:backdrop-blur-xl flex flex-wrap items-start justify-between gap-4"><div><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA BUSINESS</p><h1 className="mt-2 text-3xl font-black tracking-[-.06em] sm:text-4xl">{section === 'overview' ? 'Your workspace' : section === 'products' ? 'My products' : section === 'add' ? 'Add a product' : section === 'store' ? 'My storefront' : section === 'payment' ? 'Payment settings' : 'Plans & billing'}<span className="text-[#D71920]">.</span></h1><p className="mt-2 text-sm text-[#777]">Manage your Mercova listings and submissions.</p></div><div className="flex gap-2">{storefrontSlug ? <a href={"/store/" + encodeURIComponent(storefrontSlug)} target="_blank" rel="noreferrer" className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">View storefront ↗</a> : <button type="button" onClick={() => setSection("store")} className="rounded-full border border-black/10 bg-white px-4 py-2.5 text-xs font-bold">Set up storefront ↗</button>}<button type="button" onClick={() => { if (userId) void loadProducts(userId); }} className="rounded-full bg-[#D71920] px-4 py-2.5 text-xs font-bold text-white">Refresh</button></div></header>
 
         {productError && <p role="alert" className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{productError}</p>}
         {productNotice && <p role="status" className="mt-6 rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{productNotice}</p>}
