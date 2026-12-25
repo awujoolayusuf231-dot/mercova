@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AuthDialog from './components/AuthDialog';
 import NotificationBell from './components/NotificationBell';
+import { disableMercovaPush } from './lib/push';
 import { addCartLine, readCart } from './lib/cart';
 import { supabase } from './lib/supabase';
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
@@ -185,7 +186,7 @@ export default function App() {
     return categoryMatches && savedMatches && queryMatches;
   }), [catalogueProducts, selectedCategory, showSaved, saved, search]);
 
-  async function signOut() { await supabase.auth.signOut(); setAccountMenuOpen(false); setMobileMenuOpen(false); }
+  async function signOut() { try { await disableMercovaPush(); } catch { /* keep sign-out available if push cleanup is unavailable */ } await supabase.auth.signOut(); setAccountMenuOpen(false); setMobileMenuOpen(false); }
   function openAccount() { if (accountEmail) setAccountMenuOpen((open) => !open); else setAuthOpen(true); }
   function toggleSaved(id: string) { setSaved((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }
   function addProductToCart(productId: string) {
