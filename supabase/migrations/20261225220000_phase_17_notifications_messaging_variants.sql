@@ -558,3 +558,62 @@ begin
   return jsonb_build_object('orders', v_result, 'reused', false);
 end;
 $function$;
+
+-- Keep the Phase 16 moderation guard compatible with nested gallery/variant change triggers.
+create or replace function private.enforce_vendor_product_moderation()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $$
+begin
+  -- Allow only nested, database-triggered material edits (gallery/variant changes)
+  -- to return a published listing to review; direct vendor status changes stay blocked.
+  if tg_op = 'UPDATE' and pg_trigger_depth() > 1
+     and old.status = 'published' and new.status = 'pending_review' then
+    new.is_active := false;
+    new.published_at := null;
+    return new;
+  end if;
+
+  if private.is_admin() then
+    return new;
+  end if;
+
+  if tg_op = 'INSERT' then
+    if new.owner_role in ('vendor','supplier') and new.status = 'published' then
+      new.status := 'pending_review';
+      new.is_active := false;
+      new.published_at := null;
+    end if;
+    return new;
+  end if;
+
+  if new.status is distinct from old.status then
+    if new.status = 'pending_review' and old.status in ('draft','rejected') then
+      new.is_active := false;
+      new.published_at := null;
+    else
+      new.status := old.status;
+    end if;
+  end if;
+
+  if old.status = 'published' and (
+    new.name is distinct from old.name
+    or new.slug is distinct from old.slug
+    or new.sku is distinct from old.sku
+    or new.category_id is distinct from old.category_id
+    or new.short_description is distinct from old.short_description
+    or new.description is distinct from old.description
+    or new.price is distinct from old.price
+    or new.compare_at_price is distinct from old.compare_at_price
+    or new.external_image_url is distinct from old.external_image_url
+  ) then
+    new.status := 'pending_review';
+    new.is_active := false;
+    new.published_at := null;
+  end if;
+
+  return new;
+end;
+$$;
