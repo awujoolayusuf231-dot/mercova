@@ -255,3 +255,5 @@ begin
   end if;
 exception when duplicate_object then null;
 end $$;
+
+create unique index if not exists product_images_product_storage_unique on public.product_images(product_id, storage_path);
