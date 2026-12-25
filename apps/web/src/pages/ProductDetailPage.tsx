@@ -54,7 +54,7 @@ export default function ProductDetailPage() {
         if (ratingResult.data) setRating({ average_rating: Number(ratingResult.data.average_rating), review_count: Number(ratingResult.data.review_count) });
         const variantRows = (variantResult.data ?? []) as Variant[];
         setVariants(variantRows);
-        setSelectedVariantId(variantRows[0]?.id ?? '');
+        setSelectedVariantId('');
       }
       setLoading(false);
     }
