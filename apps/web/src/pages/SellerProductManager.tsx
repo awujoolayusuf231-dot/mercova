@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 
-type Role = 'vendor' | 'supplier';
 type ImageRow = { id: string; storage_path: string; alt_text: string | null; sort_order: number };
 type SourceRow = {
   id: string; source_price: number; source_currency: string; exchange_rate: number;
@@ -26,8 +25,8 @@ const statusStyle: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-600',
 };
 
-export default function SellerProductManager({ ownerId, role, onChanged }: {
-  ownerId: string; role: Role; onChanged?: () => void;
+export default function SellerProductManager({ ownerId, onChanged }: {
+  ownerId: string; onChanged?: () => void;
 }) {
   const [items, setItems] = useState<ProductRow[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
