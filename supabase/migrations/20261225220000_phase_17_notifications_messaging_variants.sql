@@ -255,3 +255,8 @@ begin
   end if;
 exception when duplicate_object then null;
 end $$;
+
+-- CJ supplier detail payloads contain multiple remote product/gallery images.
+alter table public.products add column if not exists external_image_urls jsonb not null default '[]'::jsonb;
+alter table public.products drop constraint if exists products_external_image_urls_array_check;
+alter table public.products add constraint products_external_image_urls_array_check check (jsonb_typeof(external_image_urls) = 'array');
