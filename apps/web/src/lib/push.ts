@@ -40,11 +40,6 @@ export async function enableMercovaPush(): Promise<void> {
   if (!token) throw new Error('Firebase did not return a device token. Please try again.');
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) throw new Error('Sign in before enabling notifications.');
-  const { error } = await supabase.from('push_devices').upsert({
-    user_id: auth.user.id,
-    device_token: token,
-    platform: 'web',
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'user_id,device_token' });
+  const { error } = await supabase.rpc('register_push_device', { p_device_token: token });
   if (error) throw new Error('Your device could not be registered for notifications: ' + error.message);
 }
