@@ -209,10 +209,6 @@ begin
       if not found or length(trim(coalesce(v_instructions,''))) < 20 then
         raise exception 'A seller in your cart has not enabled payment instructions yet. Please contact the seller or try again later.' using errcode = '23514';
       end if;
-      if 'bank_transfer' = any(v_payment_methods) and (length(trim(coalesce(v_bank_name,''))) < 2 or length(trim(coalesce(v_account_name,''))) < 2 or coalesce(v_account_number,'') !~ '^[0-9]{10}$') then
-        raise exception 'A seller must complete valid bank account details before accepting bank-transfer orders.' using errcode = '23514';
-      end if;
-
       insert into public.orders (
         checkout_id, buyer_id, seller_id, seller_store_id, seller_store_name_snapshot,
         currency, shipping_address, buyer_note, payment_instructions_snapshot,
@@ -312,7 +308,7 @@ begin
     end if;
     insert into public.order_payment_evidence(order_id,buyer_id,storage_path)
     values(p_order_id,auth.uid(),p_payment_proof_path);
-  elsif p_payment_method = 'bank_transfer' then
+  elsif p_payment_method = 'bank_transfer' and v_order.payment_bank_name_snapshot is not null then
     raise exception 'Upload your bank transfer receipt before reporting payment.' using errcode = '22023';
   end if;
 
