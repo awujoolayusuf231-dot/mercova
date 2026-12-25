@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '../lib/supabase';
+import { addCartLine } from '../lib/cart';
+
+type Product = {
+  id: string; owner_id: string; owner_role: string; name: string; slug: string; description: string | null;
+  short_description: string | null; price: number; compare_at_price: number | null; currency: string;
+  stock_quantity: number | null; reserved_quantity: number; sku: string | null;
+  categories: { name: string; slug: string } | null;
+  product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
+};
+type Store = { store_name: string; slug: string };
+function money(value: number, currency: string) {
+  try { return new Intl.NumberFormat('en-NG', { style: 'currency', currency: currency || 'NGN', maximumFractionDigits: 0 }).format(value); }
+  catch { return value.toLocaleString('en-NG') + ' ' + (currency || 'NGN'); }
+}
+
+export default function ProductDetailPage() {
+  const slug = decodeURIComponent(window.location.pathname.split('/').filter(Boolean).at(-1) ?? '');
+  const [product, setProduct] = useState<Product | null>(null);
+  const [store, setStore] = useState<Store | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [activeImage, setActiveImage] = useState(0);
+  const [message, setMessage] = useState('');
+  const [rating, setRating] = useState<{ average_rating: number; review_count: number } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function loadProduct() {
+      setLoading(true);
+      setError('');
+      const { data, error: queryError } = await supabase.from('products')
+        .select('id,owner_id,owner_role,name,slug,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
+        .eq('slug', slug).eq('status', 'published').eq('is_active', true).maybeSingle();
+      if (!active) return;
+      if (queryError) setError(queryError.message);
+      else if (data) {
+        const row = data as unknown as Product;
+        setProduct(row);
+        const [storeResult, ratingResult] = await Promise.all([
+          row.owner_role === 'platform' ? Promise.resolve({ data: null, error: null }) : supabase.from('seller_stores').select('store_name,slug').eq('owner_id', row.owner_id).eq('status', 'published').maybeSingle(),
+          supabase.from('product_review_summaries').select('average_rating,review_count').eq('product_id', row.id).maybeSingle(),
+        ]);
+        if (!active) return;
+        setStore((storeResult.data as Store | null) ?? null);
+        if (ratingResult.data) setRating({ average_rating: Number(ratingResult.data.average_rating), review_count: Number(ratingResult.data.review_count) });
+      }
+      setLoading(false);
+    }
+    void loadProduct();
+    return () => { active = false; };
+  }, [slug]);
+
+  const images = [...(product?.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order);
+  const imageUrl = (path: string) => supabase.storage.from('product-images').getPublicUrl(path).data.publicUrl;
+  const available = !product || product.stock_quantity === null || product.stock_quantity - product.reserved_quantity > 0;
+  function addToBag(buyNow: boolean) {
+    if (!product) return;
+    addCartLine(product.id);
+    if (buyNow) window.location.href = '/cart';
+    else setMessage('Added to your bag. Your item is ready in the shopping cart.');
+  }
+
+  if (loading) return <div className="grid min-h-screen place-items-center bg-[#f8f8f8] text-sm text-[#777]">Loading product details…</div>;
+  if (!product) return <div className="grid min-h-screen place-items-center bg-[#f8f8f8] px-5 text-center"><div className="max-w-md rounded-3xl bg-white p-8 shadow-sm"><p className="text-[10px] font-extrabold tracking-[.2em] text-[#D71920]">MERCOVA PRODUCT</p><h1 className="mt-3 text-2xl font-black">Product unavailable</h1><p className="mt-2 text-sm leading-6 text-[#777]">{error || 'This product is no longer published or the link is incorrect.'}</p><a href="/shop" className="mt-6 inline-flex rounded-full bg-[#D71920] px-6 py-3 text-xs font-bold text-white">Browse products</a></div></div>;
+
+  const sellerLabel = product.owner_role === 'platform' ? 'Sold by Mercova' : product.owner_role === 'supplier' ? 'Sold by a Mercova supplier' : 'Sold by an independent seller';
+  return (
+    <div className="min-h-screen bg-white text-[#181818]">
+      <header className="sticky top-0 z-50 border-b border-black/[.06] bg-white/95 backdrop-blur-xl"><div className="mx-auto flex max-w-[1280px] items-center justify-between px-4 py-3 sm:px-7"><a href="/" className="text-xl font-black tracking-[-.07em]">mercova<span className="text-[#D71920]">.</span></a><div className="flex gap-2"><a href="/shop" className="rounded-full border border-black/10 px-4 py-2.5 text-[10px] font-bold">Continue shopping</a><a href="/cart" className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-bold text-white">Shopping bag ↗</a></div></div></header>
+      <main className="mx-auto max-w-[1280px] px-4 py-8 sm:px-7 sm:py-12">
+        <nav className="mb-6 text-[10px] font-semibold text-[#999]"><a href="/shop" className="hover:text-[#D71920]">Shop</a>{product.categories && <> / <a href={'/category/' + product.categories.slug} className="hover:text-[#D71920]">{product.categories.name}</a></>} / <span className="text-[#555]">{product.name}</span></nav>
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(340px,.9fr)] lg:gap-14">
+          <section><div className="aspect-[1/1] overflow-hidden rounded-[1.8rem] bg-[#f1f1f1]">{images.length ? <img src={imageUrl(images[activeImage]?.storage_path ?? images[0].storage_path)} alt={images[activeImage]?.alt_text || product.name} className="h-full w-full object-contain" /> : <div className="grid h-full place-items-center text-sm text-[#aaa]">No product image</div>}</div>{images.length > 1 && <div className="mt-3 grid grid-cols-5 gap-2">{images.map((item,index)=><button type="button" key={item.storage_path} onClick={()=>setActiveImage(index)} className={'aspect-square overflow-hidden rounded-xl border-2 '+(index===activeImage?'border-[#D71920]':'border-transparent')}><img src={imageUrl(item.storage_path)} alt={item.alt_text || product.name} className="h-full w-full object-cover"/></button>)}</div>}</section>
+          <section className="lg:sticky lg:top-28 lg:self-start">
+            <p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">{product.categories?.name || 'MERCOVA MARKETPLACE'}</p>
+            <h1 className="mt-3 text-3xl font-black leading-[1.05] tracking-[-.055em] sm:text-5xl">{product.name}</h1>
+            {rating && <p className="mt-3 text-sm font-bold text-[#99651b]">★ {rating.average_rating.toFixed(1)} <span className="font-normal text-[#888]">· {rating.review_count} verified reviews</span></p>}
+            <p className="mt-5 text-3xl font-black">{money(Number(product.price),product.currency)}</p>
+            {product.compare_at_price && product.compare_at_price > product.price && <p className="mt-1 text-xs text-[#999] line-through">{money(Number(product.compare_at_price),product.currency)}</p>}
+            <p className="mt-5 text-sm leading-7 text-[#666]">{product.short_description || 'A product available from the Mercova marketplace.'}</p>
+            <div className="mt-6 rounded-2xl border border-black/[.06] bg-[#fafafa] p-4"><p className="text-xs font-extrabold">{sellerLabel}</p>{store ? <a href={'/store/'+store.slug} className="mt-1 inline-flex text-xs font-bold text-[#D71920]">{store.store_name} · Visit store ↗</a> : <p className="mt-1 text-[10px] text-[#888]">{product.owner_role === 'platform' ? 'Official Mercova listing' : 'Verified marketplace supplier'}</p>}<p className="mt-3 text-[10px] text-[#888]">{available ? 'Available to order' : 'Currently out of stock'}</p></div>
+            {message && <p role="status" className="mt-4 rounded-xl bg-green-50 p-3 text-xs font-bold text-green-800">{message}</p>}
+            <div className="mt-6 grid gap-3 sm:grid-cols-2"><button type="button" onClick={()=>addToBag(false)} disabled={!available} className="rounded-full border border-[#D71920] px-6 py-4 text-xs font-extrabold text-[#D71920] disabled:opacity-40">Add to bag</button><button type="button" onClick={()=>addToBag(true)} disabled={!available} className="rounded-full bg-[#D71920] px-6 py-4 text-xs font-extrabold text-white disabled:bg-[#ddd]">Buy now</button></div>
+            <p className="mt-5 text-[10px] leading-5 text-[#aaa]">Your order is assigned to the product owner. Seller-specific payment instructions are shown securely at checkout.</p>
+          </section>
+        </div>
+        {product.description && <section className="mt-14 max-w-3xl border-t border-black/[.06] pt-8"><h2 className="text-xl font-black">Product description</h2><p className="mt-4 whitespace-pre-line text-sm leading-8 text-[#666]">{product.description}</p></section>}
+      </main>
+      <footer className="border-t border-black/[.06] bg-[#f9f9f9] px-4 py-8 text-center text-[10px] text-[#999]">© {new Date().getFullYear()} Mercova. All rights reserved. · Powered by Mercova</footer>
+    </div>
+  );
+}

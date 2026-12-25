@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 type SellerStoreSettingsProps = { ownerId: string; defaultName?: string };
@@ -40,6 +40,10 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [uploadingImage, setUploadingImage] = useState<'logo' | 'banner' | null>(null);
+  const [pendingAssetDeletes, setPendingAssetDeletes] = useState<string[]>([]);
+  const logoFileInput = useRef<HTMLInputElement>(null);
+  const bannerFileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -69,6 +73,53 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
     void loadStore();
     return () => { active = false; };
   }, [ownerId, defaultName]);
+
+  async function uploadStoreImage(file: File | undefined, kind: 'logo' | 'banner') {
+    if (!file) return;
+    setError('');
+    setNotice('');
+    const allowed: Record<string, string> = {
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+      webp: 'image/webp', avif: 'image/avif', gif: 'image/gif',
+    };
+    const extension = file.name.toLowerCase().split('.').pop() ?? '';
+    const contentType = allowed[extension];
+    if (!contentType || (file.type && file.type !== contentType)) {
+      setError('Choose a PNG, JPG/JPEG, WebP, AVIF or GIF image.');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setError('Each store image must be 8 MB or smaller.');
+      return;
+    }
+    setUploadingImage(kind);
+    const objectPath = ownerId + '/' + kind + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9) + '.' + extension;
+    const { error: uploadError } = await supabase.storage.from('store-assets').upload(objectPath, file, {
+      cacheControl: '31536000',
+      contentType,
+      upsert: false,
+    });
+    if (uploadError) {
+      setError(uploadError.message);
+      setUploadingImage(null);
+      return;
+    }
+    const publicUrl = supabase.storage.from('store-assets').getPublicUrl(objectPath).data.publicUrl;
+    const previousUrl = kind === 'logo' ? logoUrl : bannerUrl;
+    if (kind === 'logo') setLogoUrl(publicUrl);
+    else setBannerUrl(publicUrl);
+    setNotice(kind === 'logo' ? 'Store logo uploaded. Save your storefront to publish the change.' : 'Store banner uploaded. Save your storefront to publish the change.');
+    setUploadingImage(null);
+
+    const marker = '/storage/v1/object/public/store-assets/';
+    const oldIndex = previousUrl.indexOf(marker);
+    if (oldIndex >= 0) {
+      const oldPath = decodeURIComponent(previousUrl.slice(oldIndex + marker.length));
+      if (oldPath.startsWith(ownerId + '/') && oldPath !== objectPath) {
+        setPendingAssetDeletes((current) => [...new Set([...current, oldPath])]);
+      }
+    }
+  }
 
   async function saveStore(publish: boolean) {
     setError('');
@@ -108,6 +159,11 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
       setName(row.store_name);
       setSlug(row.slug);
       setNotice(publish ? 'Your storefront is now published. It has its own page, separate from Mercova’s main storefront.' : 'Your storefront details have been saved as a draft.');
+      if (pendingAssetDeletes.length) {
+        const { error: cleanupError } = await supabase.storage.from('store-assets').remove(pendingAssetDeletes);
+        if (cleanupError) setNotice((current) => current + ' Previous images could not be cleaned up automatically; the current storefront remains saved.');
+        else setPendingAssetDeletes([]);
+      }
     }
     setSaving(false);
   }
@@ -128,14 +184,26 @@ export default function SellerStoreSettings({ ownerId, defaultName = '' }: Selle
           <label className="block text-xs font-bold sm:col-span-2">Store URL<input required value={slug} onChange={(event) => setSlug(slugify(event.target.value))} maxLength={80} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="your-store-name" /><span className="mt-2 block text-[10px] font-normal text-[#999]">Your public link: mercova-omega.vercel.app/store/{slug || 'your-store'}</span></label>
           <label className="block text-xs font-bold sm:col-span-2">Store description<textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={4} maxLength={700} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Tell customers what makes your business and products special." /><span className="mt-1 block text-right text-[10px] font-normal text-[#999]">{description.length}/700</span></label>
           <label className="block text-xs font-bold">Contact phone<input value={phone} onChange={(event) => setPhone(event.target.value)} maxLength={40} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="+234..." /></label>
-          <label className="block text-xs font-bold">Logo image URL<input type="url" value={logoUrl} onChange={(event) => setLogoUrl(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="https://..." /></label>
-          <label className="block text-xs font-bold sm:col-span-2">Banner image URL<input type="url" value={bannerUrl} onChange={(event) => setBannerUrl(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="https://..." /></label>
+          <div className="block text-xs font-bold">
+            <span>Store logo</span>
+            <input ref={logoFileInput} type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" onChange={(event) => { void uploadStoreImage(event.target.files?.[0], 'logo'); event.currentTarget.value = ''; }} className="mt-2 block w-full text-[11px] text-[#666] file:mr-3 file:rounded-full file:border-0 file:bg-red-50 file:px-4 file:py-2.5 file:text-[10px] file:font-bold file:text-[#D71920]" />
+            {uploadingImage === 'logo' && <span className="mt-1 block text-[10px] text-[#D71920]">Uploading logo…</span>}
+            <input type="url" value={logoUrl} onChange={(event) => setLogoUrl(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Or paste an image URL" />
+            <span className="mt-1 block text-[10px] font-normal text-[#999]">PNG, JPG/JPEG, WebP, AVIF or GIF · max 8 MB</span>
+          </div>
+          <div className="block text-xs font-bold sm:col-span-2">
+            <span>Store banner</span>
+            <input ref={bannerFileInput} type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" onChange={(event) => { void uploadStoreImage(event.target.files?.[0], 'banner'); event.currentTarget.value = ''; }} className="mt-2 block w-full text-[11px] text-[#666] file:mr-3 file:rounded-full file:border-0 file:bg-red-50 file:px-4 file:py-2.5 file:text-[10px] file:font-bold file:text-[#D71920]" />
+            {uploadingImage === 'banner' && <span className="mt-1 block text-[10px] text-[#D71920]">Uploading banner…</span>}
+            <input type="url" value={bannerUrl} onChange={(event) => setBannerUrl(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Or paste an image URL" />
+            <span className="mt-1 block text-[10px] font-normal text-[#999]">PNG, JPG/JPEG, WebP, AVIF or GIF · max 8 MB</span>
+          </div>
         </div>
         {error && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-xs text-red-700">{error}</p>}
         {notice && <p role="status" className="mt-5 rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{notice}</p>}
         <div className="mt-6 flex flex-wrap gap-3">
-          <button disabled={saving || store?.status === 'suspended'} type="submit" className="rounded-full border border-black/10 px-6 py-3 text-xs font-bold disabled:opacity-60">{saving ? 'Saving…' : 'Save as draft'}</button>
-          <button disabled={saving || store?.status === 'suspended'} type="button" onClick={(event) => { const form = event.currentTarget.form; if (form?.reportValidity()) void saveStore(true); }} className="rounded-full bg-[#D71920] px-6 py-3 text-xs font-bold text-white disabled:opacity-60">{saving ? 'Publishing…' : store?.status === 'published' ? 'Update & keep published' : 'Publish storefront'}</button>
+          <button disabled={saving || uploadingImage !== null || store?.status === 'suspended'} type="submit" className="rounded-full border border-black/10 px-6 py-3 text-xs font-bold disabled:opacity-60">{saving ? 'Saving…' : 'Save as draft'}</button>
+          <button disabled={saving || uploadingImage !== null || store?.status === 'suspended'} type="button" onClick={(event) => { const form = event.currentTarget.form; if (form?.reportValidity()) void saveStore(true); }} className="rounded-full bg-[#D71920] px-6 py-3 text-xs font-bold text-white disabled:opacity-60">{saving ? 'Publishing…' : store?.status === 'published' ? 'Update & keep published' : 'Publish storefront'}</button>
           {store?.status === 'published' && <a href={'/store/' + store.slug} target="_blank" rel="noreferrer" className="rounded-full bg-red-50 px-5 py-3 text-xs font-bold text-[#D71920]">Preview storefront ↗</a>}
         </div>
         <p className="mt-4 text-[10px] leading-5 text-[#999]">{store?.status === 'suspended' ? 'Mercova has temporarily suspended this storefront. Contact support before making it public again.' : 'Homepage featuring is managed by Mercova. Publishing your shop makes its dedicated link live; an administrator can choose to feature its store card on the Mercova homepage.'}</p>
