@@ -334,6 +334,100 @@ revoke all on function public.report_marketplace_order_payment(uuid,text,text,te
 grant execute on function public.report_marketplace_order_payment(uuid,text,text,text,text) to authenticated;
 
 
+-- Let buyers escalate a rejected manual-payment report with their receipt evidence.
+CREATE OR REPLACE FUNCTION public.dispute_marketplace_order(p_order_id uuid, p_reason text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare v_order public.orders%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Sign in to report an order issue.' using errcode = '28000'; end if;
+  if length(trim(coalesce(p_reason,''))) < 8 or length(p_reason) > 1000 then
+    raise exception 'Please describe the issue in at least eight characters.' using errcode = '22023';
+  end if;
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found or v_order.buyer_id <> auth.uid() then raise exception 'Order not found.' using errcode = 'P0002'; end if;
+  if not (v_order.status in ('payment_reported','paid','processing','shipped','delivered') or (v_order.status = 'pending_payment' and v_order.payment_status = 'rejected')) then
+    raise exception 'This order is not eligible for a new dispute.' using errcode = '23514';
+  end if;
+
+  update public.orders set status = 'disputed', dispute_reason = trim(p_reason), disputed_at = now() where id = p_order_id;
+  insert into public.order_events(order_id,actor_id,event_type,from_status,to_status,note)
+  values(p_order_id,auth.uid(),'order_disputed',v_order.status,'disputed',trim(p_reason));
+  return jsonb_build_object('success',true,'status','disputed');
+end;
+$function$
+;
+
+-- An administrator who upholds the buyer's payment evidence confirms payment and commits reserved inventory.
+CREATE OR REPLACE FUNCTION public.resolve_marketplace_dispute(p_order_id uuid, p_resolution text, p_note text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare v_order public.orders%rowtype; v_item record; v_new_status text; v_payment_status text;
+begin
+  if auth.uid() is null or not private.is_admin() then raise exception 'Administrator access is required.' using errcode = '42501'; end if;
+  if p_resolution not in ('complete','cancel') then raise exception 'Choose a supported dispute resolution.' using errcode = '22023'; end if;
+  if length(trim(coalesce(p_note,''))) < 5 or length(p_note) > 1000 then raise exception 'Add an explanation for the resolution.' using errcode = '22023'; end if;
+  select * into v_order from public.orders where id = p_order_id for update;
+  if not found or v_order.status <> 'disputed' then raise exception 'Disputed order not found.' using errcode = 'P0002'; end if;
+
+  if p_resolution = 'complete' then
+    v_new_status := 'completed';
+    v_payment_status := case when v_order.payment_status in ('reported','rejected') then 'confirmed' else v_order.payment_status end;
+    if v_order.payment_status in ('reported','rejected') then
+      for v_item in select oi.id,oi.product_id,oi.quantity,oi.inventory_reserved
+        from public.order_items oi where oi.order_id = p_order_id for update
+      loop
+        if v_item.inventory_reserved and v_item.product_id is not null then
+          update public.products
+          set stock_quantity = case when stock_quantity is null then null else stock_quantity - v_item.quantity end,
+              reserved_quantity = greatest(reserved_quantity - v_item.quantity,0)
+          where id = v_item.product_id;
+        end if;
+        update public.order_items
+        set inventory_reserved = false,
+            inventory_committed = (v_item.product_id is not null)
+        where id = v_item.id;
+      end loop;
+    end if;
+  else
+    v_new_status := 'cancelled';
+    v_payment_status := case when v_order.payment_status = 'confirmed' then 'refund_pending' else v_order.payment_status end;
+    if v_order.shipped_at is null then
+      for v_item in select oi.id,oi.product_id,oi.quantity,oi.inventory_committed,oi.inventory_reserved
+        from public.order_items oi where oi.order_id = p_order_id for update
+      loop
+        if v_item.product_id is not null and v_item.inventory_reserved then
+          update public.products set reserved_quantity = greatest(reserved_quantity - v_item.quantity,0) where id = v_item.product_id;
+          update public.order_items set inventory_reserved = false where id = v_item.id;
+        elsif v_item.product_id is not null and v_item.inventory_committed then
+          update public.products set stock_quantity = case when stock_quantity is null then null else stock_quantity + v_item.quantity end
+          where id = v_item.product_id;
+          update public.order_items set inventory_committed = false where id = v_item.id;
+        end if;
+      end loop;
+    end if;
+  end if;
+
+  update public.orders set status = v_new_status, payment_status = v_payment_status,
+    completed_at = case when v_new_status = 'completed' then now() else completed_at end,
+    payment_confirmed_at = case when v_payment_status = 'confirmed' then coalesce(payment_confirmed_at,now()) else payment_confirmed_at end,
+    cancelled_at = case when v_new_status = 'cancelled' then now() else cancelled_at end,
+    cancellation_reason = case when v_new_status = 'cancelled' then trim(p_note) else cancellation_reason end
+  where id = p_order_id;
+
+  insert into public.order_events(order_id,actor_id,event_type,from_status,to_status,note)
+  values(p_order_id,auth.uid(),'dispute_resolved','disputed',v_new_status,trim(p_note));
+  return jsonb_build_object('success',true,'status',v_new_status,'payment_status',v_payment_status);
+end;
+$function$
+;
+
 -- Enforce publication moderation at the database boundary. Vendor clients cannot publish by
 -- changing a request payload; edits to a live listing send it back to review.
 create or replace function private.enforce_vendor_product_moderation()
