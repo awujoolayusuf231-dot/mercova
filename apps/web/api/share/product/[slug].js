@@ -15,7 +15,7 @@ export default async function handler(req, res) {
 
   try {
     const query = new URL('/rest/v1/products', supabaseUrl);
-    query.searchParams.set('select', 'id,name,slug,short_description,description,external_image_url,external_image_urls');
+    query.searchParams.set('select', 'id,name,slug,short_description,description,external_image_url');
     query.searchParams.set('slug', 'eq.' + slug);
     query.searchParams.set('status', 'eq.published');
     query.searchParams.set('is_active', 'eq.true');
@@ -29,7 +29,7 @@ export default async function handler(req, res) {
       return res.end('<!doctype html><title>Product unavailable | Mercova</title><meta name="robots" content="noindex"><a href="' + escapeHtml(origin + '/shop') + '">Browse Mercova</a>');
     }
 
-    let image = product.external_image_url || (Array.isArray(product.external_image_urls) ? product.external_image_urls.find((url) => typeof url === 'string' && /^https:\/\//i.test(url)) : null);
+    let image = product.external_image_url || null;
     if (!image) {
       const imageQuery = new URL('/rest/v1/product_images', supabaseUrl);
       imageQuery.searchParams.set('select', 'storage_path');
