@@ -346,7 +346,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === "list_saved") {
       const { data, error } = await admin.from("vendor_supplier_catalogue_items")
-        .select("id,external_product_id,external_sku,title,image_url,source_currency,source_price,variant_data,imported_at")
+        .select("id,external_product_id,external_sku,title,image_url,source_currency,source_price,variant_data,product_data,imported_at")
         .eq("owner_id", ownerId).eq("provider", "cjdropshipping")
         .order("imported_at", { ascending: false }).limit(100);
       if (error) throw new Error("Could not load your private supplier catalogue.");
