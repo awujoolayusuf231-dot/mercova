@@ -83,14 +83,14 @@ export default function CartPage() {
     return totals;
   }, {});
 
-  function updateQuantity(productId: string, quantity: number) {
-    setLines((current) => current.map((line) => line.product_id === productId
+  function updateQuantity(productId: string, variantId: string | null | undefined, quantity: number) {
+    setLines((current) => current.map((line) => line.product_id === productId && (line.variant_id ?? null) === (variantId ?? null)
       ? { ...line, quantity: Math.min(99, Math.max(1, quantity)) }
       : line));
   }
 
-  function removeItem(productId: string) {
-    setLines((current) => current.filter((line) => line.product_id !== productId));
+  function removeItem(productId: string, variantId?: string | null) {
+    setLines((current) => current.filter((line) => !(line.product_id === productId && (line.variant_id ?? null) === (variantId ?? null))));
   }
 
   async function placeOrder(event: FormEvent<HTMLFormElement>) {
@@ -104,9 +104,12 @@ export default function CartPage() {
     }
     setBusy(true);
     const checkoutId = getCheckoutId(lines);
+    const variantNote = lines.filter((line) => line.variant_label).map((line) => line.product_id + ': ' + line.variant_label + ' × ' + line.quantity).join('\n');
+    const combinedBuyerNote = [buyerNote.trim(), variantNote ? 'Selected product options:\n' + variantNote : ''].filter(Boolean).join('\n\n');
+    if (combinedBuyerNote.length > 1000) { setError('Your note and selected product options exceed the order note limit. Shorten your note or reduce the number of variant lines.'); setBusy(false); return; }
     const checkoutPayload = {
       p_checkout_id: checkoutId,
-      p_items: lines.map((line) => ({ product_id: line.product_id, quantity: line.quantity })),
+      p_items: lines.map((line) => ({ product_id: line.product_id, quantity: line.quantity, variant_id: line.variant_id ?? null })),
       p_shipping_address: {
         full_name: fullName.trim(),
         phone: phone.trim(),
@@ -116,7 +119,7 @@ export default function CartPage() {
         state: state.trim(),
         country: country.trim(),
       },
-      p_buyer_note: buyerNote.trim() || null,
+      p_buyer_note: combinedBuyerNote || null,
     };
     let checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
     if (checkoutResult.error?.code === '23505') {
@@ -156,12 +159,12 @@ export default function CartPage() {
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
             <section className="space-y-3">
               {cartRows.map(({ line, product }) => product ? (
-                <article key={line.product_id} className="flex gap-4 rounded-2xl border border-black/[.05] bg-white p-4 shadow-sm sm:p-5">
+                <article key={line.product_id + ':' + (line.variant_id ?? 'default')} className="flex gap-4 rounded-2xl border border-black/[.05] bg-white p-4 shadow-sm sm:p-5">
                   <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#f1f1f1] sm:h-28 sm:w-28">{product.product_images?.[0] && <img className="h-full w-full object-cover" src={supabase.storage.from('product-images').getPublicUrl(product.product_images[0].storage_path).data.publicUrl} alt={product.name} />}</div>
-                  <div className="min-w-0 flex-1"><h2 className="font-bold">{product.name}</h2><p className="mt-1 text-sm font-extrabold text-[#D71920]">{formatMoney(Number(product.price), product.currency)}</p><p className="mt-1 text-[10px] text-[#888]">{product.stock_quantity === null ? 'Stock not tracked' : Math.max(0, product.stock_quantity - product.reserved_quantity) + ' available'}</p><div className="mt-3 flex flex-wrap items-center gap-3"><label className="text-[10px] font-bold text-[#777]">Qty <input type="number" min="1" max="99" value={line.quantity} onChange={(event) => updateQuantity(line.product_id, Number(event.target.value) || 1)} className="ml-2 w-16 rounded-lg border border-black/10 px-2 py-1.5 text-xs text-[#222]" /></label><button type="button" onClick={() => removeItem(line.product_id)} className="text-[10px] font-bold text-[#D71920]">Remove</button></div></div>
+                  <div className="min-w-0 flex-1"><h2 className="font-bold">{product.name}</h2>{line.variant_label && <p className="mt-1 text-[10px] font-bold text-[#555]">Option: {line.variant_label}</p>}<p className="mt-1 text-sm font-extrabold text-[#D71920]">{formatMoney(Number(product.price), product.currency)}</p><p className="mt-1 text-[10px] text-[#888]">{product.stock_quantity === null ? 'Stock not tracked' : Math.max(0, product.stock_quantity - product.reserved_quantity) + ' available'}</p><div className="mt-3 flex flex-wrap items-center gap-3"><label className="text-[10px] font-bold text-[#777]">Qty <input type="number" min="1" max="99" value={line.quantity} onChange={(event) => updateQuantity(line.product_id, line.variant_id, Number(event.target.value) || 1)} className="ml-2 w-16 rounded-lg border border-black/10 px-2 py-1.5 text-xs text-[#222]" /></label><button type="button" onClick={() => removeItem(line.product_id, line.variant_id)} className="text-[10px] font-bold text-[#D71920]">Remove</button></div></div>
                   <p className="hidden shrink-0 text-sm font-black sm:block">{formatMoney(Number(product.price) * line.quantity, product.currency)}</p>
                 </article>
-              ) : <article key={line.product_id} className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">This product is no longer available. <button onClick={() => removeItem(line.product_id)} className="ml-2 font-bold underline">Remove from cart</button></article>)}
+              ) : <article key={line.product_id + ':' + (line.variant_id ?? 'default')} className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">This product is no longer available. <button onClick={() => removeItem(line.product_id, line.variant_id)} className="ml-2 font-bold underline">Remove from cart</button></article>)}
               {hasUnavailable && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">One or more items are unavailable or have insufficient stock. Update your cart before continuing.</p>}
               <div className="rounded-2xl border border-black/[.05] bg-white p-5"><p className="text-xs font-extrabold">How payment works</p><p className="mt-2 text-xs leading-6 text-[#777]">Mercova creates a separate order for each seller. You pay each seller directly using the instructions shown on that order. Mercova does not collect or hold the product payment.</p></div>
             </section>
