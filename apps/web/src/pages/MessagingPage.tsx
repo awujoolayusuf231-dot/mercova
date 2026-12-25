@@ -71,7 +71,7 @@ export default function MessagingPage() {
   useEffect(() => {
     if (!activeId || !userId) { setMessages([]); return; }
     void loadMessages(activeId, userId);
-    const channel = supabase.channel('mercova-chat-' + activeId).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'conversation_id=eq.' + activeId }, (payload) => {
+    const channel = supabase.channel('mercova-chat-inbox-' + userId).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
       const row = payload.new as Message;
       setMessages((current) => current.some((item) => item.id === row.id) ? current : [...current, row]);
       if (row.sender_id !== userId && !row.read_at) {
