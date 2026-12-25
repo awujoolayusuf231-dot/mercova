@@ -330,6 +330,8 @@ begin
   return jsonb_build_object('success',true,'status','payment_reported');
 end;
 $function$;
+revoke all on function public.report_marketplace_order_payment(uuid,text,text,text,text) from public, anon;
+grant execute on function public.report_marketplace_order_payment(uuid,text,text,text,text) to authenticated;
 
 
 -- Enforce publication moderation at the database boundary. Vendor clients cannot publish by
