@@ -137,10 +137,9 @@ export default function SellerOrders() {
   }
 
   async function respondPayment(order: SellerOrder, confirm: boolean) {
-    const note = paymentDecisionNotes[order.id]?.trim() || (confirm
-      ? 'Seller confirmed receipt of the buyer payment.'
-      : 'Seller could not verify the reported payment. Buyer should check the transfer details and try again.');
-    if (!confirm && note.length < 8) { setError('Please explain why the payment could not be verified.'); return; }
+    const suppliedNote = paymentDecisionNotes[order.id]?.trim() || '';
+    if (!confirm && suppliedNote.length < 8) { setError('Enter a clear reason of at least 8 characters before rejecting this payment.'); return; }
+    const note = suppliedNote || 'Seller confirmed receipt of the buyer payment.';
     await run(order.id, async () => await supabase.rpc('respond_marketplace_payment', {
       p_order_id: order.id, p_confirm: confirm, p_note: note,
     }));
