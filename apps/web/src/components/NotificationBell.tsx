@@ -17,6 +17,7 @@ export default function NotificationBell() {
     let active = true;
     let channel: ReturnType<typeof supabase.channel> | null = null;
     async function start() {
+      if (channel) { await supabase.removeChannel(channel); channel = null; }
       const { data } = await supabase.auth.getUser();
       if (!active) return;
       const id = data.user?.id ?? null;
