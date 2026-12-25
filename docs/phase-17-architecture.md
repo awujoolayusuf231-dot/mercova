@@ -35,3 +35,16 @@ The Phase 17 migration adds:
 - Resend API key and verified sender identity in Supabase Edge Function secrets.
 - Vercel share endpoint uses the server-only Supabase URL and publishable key (or a narrowly scoped server query) to fetch public product metadata.
 - No credentials are committed to Git. If credentials are missing, in-app notifications and messaging still work; push/email integrations show a setup state rather than failing silently.
+
+## Deploy and connect Firebase + Resend
+
+After the PR is merged and the migration is applied:
+
+1. In Vercel, configure the Firebase browser values for the Mercova web app: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, and `VITE_FIREBASE_VAPID_KEY`. These are Firebase web-app configuration values, not the Firebase Admin private key.
+2. In Supabase Edge Function secrets, set `FIREBASE_SERVICE_ACCOUNT_JSON` to the Firebase service-account JSON, `RESEND_API_KEY`, `RESEND_FROM_EMAIL` to a sender verified in Resend, `MERCOVA_SITE_URL` to the canonical production origin, and a long random `MERCOVA_NOTIFICATION_WEBHOOK_SECRET`.
+3. Deploy `mercova-notification-delivery` with JWT verification disabled only because it authenticates each request using the dedicated webhook secret. Never expose that secret to the browser.
+4. In Supabase Database Webhooks, create an INSERT webhook for `public.notifications` pointing to the deployed `mercova-notification-delivery` function. Add the header `x-mercova-webhook-secret` with the same secret configured above. The function sends FCM push alerts to registered devices and Resend emails for actionable order/payment/product-review events. It intentionally does not email every chat message.
+5. In Firebase Console, enable Cloud Messaging for the project and create a Web Push certificate (VAPID key). Confirm the production origin is allowed and test on HTTPS in a supported browser.
+6. Verify the Resend sender domain and send a test transactional email before enabling the production webhook.
+
+The notification centre and chat work independently of push/email credentials. Missing external credentials should not prevent a user from seeing in-app notifications or sending a message.
