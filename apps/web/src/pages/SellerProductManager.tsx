@@ -29,6 +29,8 @@ export default function SellerProductManager({ ownerId, onChanged }: {
   ownerId: string; onChanged?: () => void;
 }) {
   const [items, setItems] = useState<ProductRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -53,18 +55,30 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setError('');
     const [productsResult, categoriesResult] = await Promise.all([
       supabase.from('products')
-        .select('id,name,slug,sku,category_id,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id)')
-        .eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(150),
+        .select('id,name,slug,sku,category_id,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id)', { count: 'exact' })
+        .eq('owner_id', ownerId).order('created_at', { ascending: false }).range(0, 23),
       supabase.from('categories').select('id,name').eq('is_active', true).order('sort_order'),
     ]);
     if (productsResult.error) setError(productsResult.error.message);
-    else setItems((productsResult.data ?? []) as unknown as ProductRow[]);
+    else { setItems((productsResult.data ?? []) as unknown as ProductRow[]); setTotal(productsResult.count ?? productsResult.data?.length ?? 0); }
     if (categoriesResult.error) setError(categoriesResult.error.message);
     else setCategories((categoriesResult.data ?? []) as Category[]);
     setLoading(false);
   }, [ownerId]);
 
   useEffect(() => { void load(); }, [load]);
+
+  async function loadMore() {
+    if (loadingMore || items.length >= total) return;
+    setLoadingMore(true);
+    const from = items.length;
+    const { data, error: queryError } = await supabase.from('products')
+      .select('id,name,slug,sku,category_id,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id)')
+      .eq('owner_id', ownerId).order('created_at', { ascending: false }).range(from, from + 23);
+    if (queryError) setError(queryError.message);
+    else setItems((current) => [...current, ...((data ?? []) as unknown as ProductRow[])]);
+    setLoadingMore(false);
+  }
 
   function startEdit(item: ProductRow) {
     const source = item.vendor_product_sources?.[0];
@@ -231,6 +245,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
           <div className="flex flex-wrap gap-2"><button type="button" onClick={() => startEdit(item)} className="rounded-full border border-black/10 px-4 py-2.5 text-[10px] font-bold">Edit product</button>{['draft','rejected'].includes(item.status) && <button type="button" disabled={busy} onClick={() => void submitForReview(item)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">Submit for review</button>}</div>
         </article>;
       })}
+      {items.length < total && <div className="pt-4 text-center"><button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="rounded-full border border-black/15 bg-white px-7 py-3 text-xs font-extrabold disabled:opacity-50">{loadingMore ? 'Loading products…' : 'Load more products'}</button><p className="mt-2 text-[10px] text-[#999]">Showing {items.length} of {total} listings</p></div>}
     </div>
   );
 }

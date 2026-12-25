@@ -51,8 +51,11 @@ const money = (amount: number, currency: string) => {
 export default function SellerOrders() {
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
+  const [orderOwnerId, setOrderOwnerId] = useState('');
   const [email, setEmail] = useState('');
   const [orders, setOrders] = useState<SellerOrder[]>([]);
+  const [totalOrders, setTotalOrders] = useState(0);
+  const [loadingMoreOrders, setLoadingMoreOrders] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
@@ -71,6 +74,7 @@ export default function SellerOrders() {
       return;
     }
     setEmail(auth.user.email ?? '');
+    setOrderOwnerId(auth.user.id);
     const { data: roles, error: roleError } = await supabase.from('user_roles')
       .select('role').eq('user_id', auth.user.id).eq('status', 'active').in('role', ['vendor','supplier']);
     if (roleError) {
@@ -86,17 +90,30 @@ export default function SellerOrders() {
       return;
     }
     setAuthorized(true);
-    const { data, error: loadError } = await supabase.from('orders')
-      .select('*,order_items(*),order_events(id,event_type,note,created_at)')
+    const { data, error: loadError, count } = await supabase.from('orders')
+      .select('*,order_items(*),order_events(id,event_type,note,created_at)', { count: 'exact' })
       .eq('seller_id', auth.user.id)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .range(0, 19);
     if (loadError) setError(loadError.message);
-    else setOrders((data ?? []) as unknown as SellerOrder[]);
+    else { setOrders((data ?? []) as unknown as SellerOrder[]); setTotalOrders(count ?? data?.length ?? 0); }
     setLoading(false);
   }, []);
 
   useEffect(() => { void loadOrders(); }, [loadOrders]);
+
+  async function loadMoreOrders() {
+    if (loadingMoreOrders || orders.length >= totalOrders) return;
+    setLoadingMoreOrders(true);
+    const from = orders.length;
+    const { data, error: queryError } = await supabase.from('orders')
+      .select('*,order_items(*),order_events(id,event_type,note,created_at)')
+      .eq('seller_id', orderOwnerId)
+      .order('created_at', { ascending: false }).range(from, from + 19);
+    if (queryError) setError(queryError.message);
+    else setOrders((current) => [...current, ...((data ?? []) as unknown as SellerOrder[])]);
+    setLoadingMoreOrders(false);
+  }
 
   async function run(orderId: string, action: () => PromiseLike<{ error: { message: string } | null }>) {
     setBusyId(orderId);
@@ -224,6 +241,7 @@ export default function SellerOrders() {
               </div>
             </article>;
           })}</div>}
+        {orders.length < totalOrders && <div className="mt-8 text-center"><button type="button" onClick={() => void loadMoreOrders()} disabled={loadingMoreOrders} className="rounded-full border border-black/15 bg-white px-7 py-3 text-xs font-extrabold disabled:opacity-50">{loadingMoreOrders ? 'Loading orders…' : 'Load more orders'}</button><p className="mt-2 text-[10px] text-[#999]">Showing {orders.length} of {totalOrders} orders</p></div>}
       </main>
     </div>
   );
