@@ -31,7 +31,9 @@ export async function enableMercovaPush(): Promise<void> {
     messagingSenderId: config.messagingSenderId,
     appId: config.appId,
   });
-  const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js?' + registrationUrl.toString(), { scope: '/' });
+  // Re-register the existing root-scoped Mercova PWA worker with Firebase config.
+  // This updates the same registration instead of replacing the PWA with a second worker.
+  const registration = await navigator.serviceWorker.register('/sw.js?' + registrationUrl.toString(), { scope: '/' });
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') throw new Error('Allow notifications in your browser to receive Mercova alerts.');
   const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(config);
