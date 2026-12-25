@@ -97,7 +97,9 @@ export default function AppExperience({ children }: { children: ReactNode }) {
       appId: import.meta.env.VITE_FIREBASE_APP_ID,
     };
     const hasFirebaseConfig = Object.values(config).every((value) => typeof value === 'string' && value);
-    const workerUrl = hasFirebaseConfig ? '/sw.js?' + new URLSearchParams(config as Record<string, string>).toString() : '/sw.js';
+    const workerParams = new URLSearchParams();
+    Object.entries(config).forEach(([key, value]) => { if (typeof value === 'string') workerParams.set(key, value); });
+    const workerUrl = hasFirebaseConfig ? '/sw.js?' + workerParams.toString() : '/sw.js';
     const register = () => navigator.serviceWorker.register(workerUrl, { scope: '/' })
       .catch(() => navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined));
     if (document.readyState === 'complete') void register();
