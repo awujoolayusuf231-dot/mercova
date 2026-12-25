@@ -13,14 +13,7 @@ type SellerProduct = { id: string; name: string; slug: string; price: number; st
 type RoleApplication = { id: string; requested_role: SellerRole; business_name: string; status: string; created_at: string; admin_note?: string | null };
 type SellerSubscription = { status: string; current_period_end: string | null; plan: { name: string; slug: string; max_products: number | null } | null };
 
-const money = (amount: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(amount);
-const statusLabels: Record<string, string> = {
-  draft: 'Draft',
-  pending_review: 'Awaiting review',
-  published: 'Published',
-  rejected: 'Needs changes',
-  archived: 'Archived',
-};
+
 
 export default function SellerDashboard() {
   const [loading, setLoading] = useState(true);
