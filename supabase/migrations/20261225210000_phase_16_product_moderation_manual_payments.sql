@@ -306,7 +306,7 @@ begin
          select 1 from storage.objects so
          where so.bucket_id = 'payment-evidence'
            and so.name = p_payment_proof_path
-           and so.owner_id = auth.uid()
+           and so.owner_id = auth.uid()::text
        ) then
       raise exception 'The uploaded receipt could not be verified for this order.' using errcode = '42501';
     end if;
