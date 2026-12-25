@@ -23,6 +23,7 @@ export default function NotificationBell() {
       const id = data.user?.id ?? null;
       setUserId(id);
       if (!id) { setItems([]); return; }
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && window.firebase) void enableMercovaPush().catch(() => undefined);
       const { data: rows } = await supabase.from('notifications').select('id,title,body,action_url,read_at,created_at,event_type').eq('user_id', id).order('created_at', { ascending: false }).limit(30);
       if (active) setItems((rows ?? []) as Notice[]);
       channel = supabase.channel('mercova-notifications-' + id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'user_id=eq.' + id }, (payload) => {
