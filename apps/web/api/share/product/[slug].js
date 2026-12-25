@@ -29,8 +29,8 @@ export default async function handler(req, res) {
       return res.end('<!doctype html><title>Product unavailable | Mercova</title><meta name="robots" content="noindex"><a href="' + escapeHtml(origin + '/shop') + '">Browse Mercova</a>');
     }
 
-    let image = product.external_image_url || null;
-    if (!image) {
+    let image = null;
+    {
       const imageQuery = new URL('/rest/v1/product_images', supabaseUrl);
       imageQuery.searchParams.set('select', 'storage_path');
       imageQuery.searchParams.set('product_id', 'eq.' + product.id);
@@ -43,6 +43,7 @@ export default async function handler(req, res) {
         if (path) image = supabaseUrl.replace(/\/$/, '') + '/storage/v1/object/public/product-images/' + path.split('/').map(encodeURIComponent).join('/');
       }
     }
+    if (!image) image = product.external_image_url || null;
 
     const title = product.name + ' | Mercova';
     const description = (product.short_description || product.description || 'Discover this product on Mercova.').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 260);
