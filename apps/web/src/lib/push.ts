@@ -45,3 +45,26 @@ export async function enableMercovaPush(): Promise<void> {
   const { error } = await supabase.rpc('register_push_device', { p_device_token: token });
   if (error) throw new Error('Your device could not be registered for notifications: ' + error.message);
 }
+
+export async function disableMercovaPush(): Promise<void> {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !window.firebase) return;
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return;
+  const config = {
+    apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  };
+  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined;
+  if (Object.values(config).some((value) => typeof value !== 'string' || !value) || !vapidKey) return;
+  const params = new URLSearchParams();
+  Object.entries(config).forEach(([key, value]) => { if (typeof value === 'string') params.set(key, value); });
+  const registration = await navigator.serviceWorker.register('/sw.js?' + params.toString(), { scope: '/' });
+  const firebase = window.firebase;
+  const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(config);
+  const token = await firebase.messaging(app).getToken({ vapidKey, serviceWorkerRegistration: registration });
+  if (token) await supabase.from('push_devices').delete().eq('user_id', auth.user.id).eq('device_token', token);
+}
