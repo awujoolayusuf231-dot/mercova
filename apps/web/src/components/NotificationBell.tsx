@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { enableMercovaPush } from '../lib/push';
 
 type Notice = { id: string; title: string; body: string; action_url: string | null; read_at: string | null; created_at: string; event_type: string };
 
@@ -8,6 +9,8 @@ export default function NotificationBell() {
   const [items, setItems] = useState<Notice[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNotice, setPushNotice] = useState('');
   const unread = items.filter((item) => !item.read_at).length;
 
   useEffect(() => {
@@ -40,6 +43,13 @@ export default function NotificationBell() {
     if (item.action_url) window.location.href = item.action_url;
   }
 
+  async function enablePush() {
+    setPushBusy(true); setPushNotice('');
+    try { await enableMercovaPush(); setPushNotice('This device is now registered for Mercova push alerts.'); }
+    catch (caught) { setPushNotice(caught instanceof Error ? caught.message : 'Push notifications could not be enabled.'); }
+    finally { setPushBusy(false); }
+  }
+
   async function markAllRead() {
     if (!userId || !unread) return;
     setLoading(true);
@@ -58,6 +68,7 @@ export default function NotificationBell() {
     {open && <div className="absolute right-0 top-full z-[90] mt-3 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-2xl">
       <div className="flex items-center justify-between border-b border-black/[.06] px-4 py-3"><div><p className="text-sm font-black">Notifications</p><p className="text-[10px] text-[#888]">{unread} unread</p></div><button type="button" disabled={!unread || loading} onClick={() => void markAllRead()} className="text-[10px] font-bold text-[#D71920] disabled:opacity-40">Mark all read</button></div>
       <div className="max-h-[min(65vh,440px)] overflow-y-auto">{items.length ? items.map((item) => <button type="button" key={item.id} onClick={() => void markRead(item)} className={'block w-full border-b border-black/[.04] px-4 py-3 text-left transition hover:bg-[#fafafa] ' + (!item.read_at ? 'bg-red-50/50' : '')}><span className="flex items-start gap-2"><i className={'mt-1.5 h-2 w-2 shrink-0 rounded-full ' + (!item.read_at ? 'bg-[#D71920]' : 'bg-transparent')}/><span className="min-w-0 flex-1"><strong className="block text-xs">{item.title}</strong><span className="mt-1 block text-[11px] leading-5 text-[#666]">{item.body}</span><span className="mt-1 block text-[9px] text-[#999]">{new Date(item.created_at).toLocaleString()}</span></span></span></button>) : <p className="px-5 py-10 text-center text-xs text-[#888]">You’re all caught up.</p>}</div>
+      <div className="border-t border-black/[.06] px-4 py-3"><button type="button" disabled={pushBusy} onClick={() => void enablePush()} className="w-full rounded-xl border border-black/10 px-3 py-2.5 text-[10px] font-bold hover:border-[#D71920] disabled:opacity-50">{pushBusy ? 'Enabling push alerts…' : 'Enable push notifications'}</button>{pushNotice && <p role="status" className="mt-2 text-[10px] leading-4 text-[#777]">{pushNotice}</p>}</div>
       <a href="/messages" className="block border-t border-black/[.06] px-4 py-3 text-center text-[10px] font-extrabold text-[#D71920]">Open messages ↗</a>
     </div>}
   </div>;
