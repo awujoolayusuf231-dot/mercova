@@ -30,11 +30,15 @@ export function writeCart(lines: CartLine[]) {
   window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(lines));
 }
 
-export function addCartLine(productId: string, quantity = 1) {
+export function addCartLine(productId: string, quantity = 1, variantId: string | null = null, variantLabel: string | null = null) {
   const lines = readCart();
-  const existing = lines.find((line) => line.product_id === productId);
-  if (existing) existing.quantity = Math.min(99, existing.quantity + quantity);
-  else lines.push({ product_id: productId, quantity: Math.min(99, Math.max(1, quantity)) });
+  const existing = lines.find((line) => line.product_id === productId && (line.variant_id ?? null) === variantId);
+  if (existing) {
+    existing.quantity = Math.min(99, existing.quantity + quantity);
+    existing.variant_label = variantLabel ?? existing.variant_label ?? null;
+  } else {
+    lines.push({ product_id: productId, quantity: Math.min(99, Math.max(1, quantity)), variant_id: variantId, variant_label: variantLabel });
+  }
   writeCart(lines);
   return lines;
 }
