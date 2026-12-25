@@ -6,7 +6,7 @@ import AuthDialog from '../components/AuthDialog';
 type Variant = { id: string; variant_label: string; option_values: Record<string, string>; price: number | null; stock_quantity: number | null; image_url: string | null; is_active: boolean; sort_order: number };
 type Product = {
   id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; description: string | null;
-  short_description: string | null; external_image_urls: string[] | null; price: number; compare_at_price: number | null; currency: string;
+  short_description: string | null; price: number; compare_at_price: number | null; currency: string;
   stock_quantity: number | null; reserved_quantity: number; sku: string | null;
   categories: { name: string; slug: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
@@ -37,7 +37,7 @@ export default function ProductDetailPage() {
       setLoading(true);
       setError('');
       const { data, error: queryError } = await supabase.from('products')
-        .select('id,owner_id,owner_role,name,slug,external_image_url,external_image_urls,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
+        .select('id,owner_id,owner_role,name,slug,external_image_url,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
         .eq('slug', slug).eq('status', 'published').eq('is_active', true).maybeSingle();
       if (!active) return;
       if (queryError) setError(queryError.message);
