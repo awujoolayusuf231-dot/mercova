@@ -160,6 +160,9 @@ begin
     insert into public.notifications(user_id,event_type,title,body,entity_type,entity_id,action_url,dedupe_key)
     values (new.seller_id,v_event,v_title,v_body,'order',new.id,'/seller/orders',v_dedupe)
     on conflict (dedupe_key) do nothing;
+    insert into public.notifications(user_id,event_type,title,body,entity_type,entity_id,action_url,dedupe_key)
+    values (new.buyer_id,'order_created','Order placed','Your order ' || coalesce(new.order_number,new.id::text) || ' has been created.','order',new.id,'/orders','order-created-buyer:' || new.id::text)
+    on conflict (dedupe_key) do nothing;
     return new;
   end if;
   if new.status is distinct from old.status or new.payment_status is distinct from old.payment_status then
@@ -257,3 +260,47 @@ exception when duplicate_object then null;
 end $$;
 
 create unique index if not exists product_images_product_storage_unique on public.product_images(product_id, storage_path);
+
+-- Server-only delivery ledger makes Firebase/Resend webhook retries idempotent.
+create table if not exists public.notification_delivery_attempts (
+  id uuid primary key default gen_random_uuid(),
+  notification_id uuid not null references public.notifications(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  channel text not null check (channel in ('push','email')),
+  status text not null default 'pending' check (status in ('pending','processing','delivered','failed','skipped')),
+  attempts integer not null default 0 check (attempts >= 0),
+  last_error text,
+  delivered_at timestamptz,
+  updated_at timestamptz not null default now(),
+  unique(notification_id, channel, user_id)
+);
+alter table public.notification_delivery_attempts enable row level security;
+revoke all on public.notification_delivery_attempts from anon, authenticated;
+
+create or replace function private.notify_product_review_result()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, private
+as $$
+declare
+  v_title text;
+  v_body text;
+  v_event text;
+begin
+  if new.status is distinct from old.status and new.status in ('published','rejected') then
+    v_event := case when new.status = 'published' then 'product_approved' else 'product_rejected' end;
+    v_title := case when new.status = 'published' then 'Product approved' else 'Product needs changes' end;
+    v_body := case when new.status = 'published' then
+      'Your product "' || new.name || '" has been approved and is now live on Mercova.'
+      else 'Your product "' || new.name || '" was not approved. Review the reason in My Products and make the requested changes.' end;
+    insert into public.notifications(user_id,event_type,title,body,entity_type,entity_id,action_url,dedupe_key)
+    values (new.owner_id,v_event,v_title,v_body,'product',new.id,'/seller','product-review:' || new.id::text || ':' || new.status || ':' || extract(epoch from new.updated_at)::text)
+    on conflict (dedupe_key) do nothing;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists products_notify_review_result on public.products;
+create trigger products_notify_review_result after update of status on public.products
+for each row execute function private.notify_product_review_result();
