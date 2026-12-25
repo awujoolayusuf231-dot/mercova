@@ -22,6 +22,7 @@ type SavedItem = {
   source_currency: string;
   source_price: number | null;
   variant_data: unknown[];
+  product_data?: Record<string, unknown>;
   imported_at: string;
 };
 type Category = { id: string; name: string };
@@ -40,6 +41,19 @@ async function invokeSupplier<T>(body: Record<string, unknown>): Promise<T> {
   if (error) throw new Error(error.message || 'Supplier service is temporarily unavailable.');
   if (data?.error) throw new Error(String(data.error));
   return data as T;
+}
+
+type CJRecord = Record<string, unknown>;
+function record(value: unknown): CJRecord { return value && typeof value === 'object' && !Array.isArray(value) ? value as CJRecord : {}; }
+function imageList(value: unknown): string[] {
+  let candidate = value;
+  if (typeof candidate === 'string') { try { candidate = JSON.parse(candidate); } catch { candidate = [candidate]; } }
+  const values = Array.isArray(candidate) ? candidate : [candidate];
+  return values.flatMap((item) => typeof item === 'string' && /^https:\/\//i.test(item.trim()) ? [item.trim()] : [])
+    .filter((url, index, all) => all.indexOf(url) === index).slice(0, 20);
+}
+function plainDescription(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/<img\b[^>]*>/gi, ' ').replace(/<br\s*\/?\s*>/gi, '\n').replace(/<\/(p|div|li|h[1-6])>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/\s+/g, ' ').trim().slice(0, 5000) : '';
 }
 
 const money = (value: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(value);
@@ -176,25 +190,54 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
       const slugBase = item.title.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || 'cj-product';
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError || !authData.user) throw new Error('Your seller session has expired. Please sign in again.');
+      const details = record(item.product_data);
+      const detailDescription = plainDescription(details.description);
+      const optionName = String(details.productKeyEn || details.productKey || 'Option').slice(0, 80);
+      const variants = (item.variant_data ?? []).map((value, index) => {
+        const variant = record(value);
+        const label = String(variant.variantKey || variant.variantNameEn || variant.variantSku || ('Option ' + (index + 1))).slice(0, 180);
+        return {
+          external_variant_id: variant.vid == null ? null : String(variant.vid),
+          sku: variant.variantSku == null ? null : String(variant.variantSku).slice(0, 120),
+          variant_label: label,
+          option_values: { [optionName]: String(variant.variantKey || label).slice(0, 120) },
+          price: null,
+          stock_quantity: null,
+          image_url: imageList(variant.variantImage)[0] ?? null,
+          is_active: true,
+          sort_order: index,
+        };
+      });
+      const images = [...new Set([
+        ...imageList(details.productImageSet),
+        ...imageList(details.productImage),
+        ...imageList(details.bigImage),
+        ...imageList(item.image_url),
+        ...variants.map((variant) => variant.image_url).filter((url): url is string => Boolean(url)),
+      ])].slice(0, 20);
       const { data: product, error: productError } = await supabase.from('products').insert({
         owner_id: authData.user.id,
         created_by: authData.user.id,
         owner_role: ownerRole,
         category_id: listingCategoryId,
-        name: item.title,
+        name: String(details.productNameEn || details.nameEn || item.title).slice(0, 200),
         slug: slugBase + '-' + crypto.randomUUID().slice(0, 8),
         sku: item.external_sku || null,
-        short_description: 'Imported from CJdropshipping. Review product details, variants and delivery information before submitting for publication.',
-        description: '',
+        short_description: detailDescription.slice(0, 220) || 'Imported from CJdropshipping.',
+        description: detailDescription || 'Product details imported from CJdropshipping.',
         price,
         currency: 'NGN',
         stock_quantity: null,
         status: 'draft',
         is_active: true,
-        external_image_url: item.image_url,
+        external_image_url: images[0] || item.image_url,
       }).select('id').single();
       if (productError || !product) throw productError ?? new Error('Mercova could not create this product draft.');
       productId = product.id;
+      if (variants.length) {
+        const { error: variantsError } = await supabase.from('product_variants').insert(variants.map((variant) => ({ ...variant, product_id: productId })));
+        if (variantsError) throw new Error('The product draft was created, but its CJ options could not be saved: ' + variantsError.message);
+      }
       const { error: sourceError } = await supabase.from('vendor_product_sources').insert({
         product_id: productId,
         owner_id: authData.user.id,
@@ -210,7 +253,16 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         variant_data: item.variant_data ?? [],
       });
       if (sourceError) throw sourceError;
-      setNotice(item.title + ' has been added to My Products as a draft. Edit the listing and submit it for Mercova review when ready.');
+      let imageNotice = '';
+      if (images.length) {
+        try {
+          const mirrored = await invokeSupplier<{ images: number }>({ action: 'mirror_images', productId, imageUrls: images });
+          imageNotice = ' ' + mirrored.images + ' product images were copied into Mercova storage.';
+        } catch {
+          imageNotice = ' The primary CJ image remains as a fallback; some gallery images could not be copied.';
+        }
+      }
+      setNotice(item.title + ' has been added to My Products as a draft. ' + detailDescription.length + ' description characters and ' + variants.length + ' variants were imported.' + imageNotice + ' Edit the listing and submit it for Mercova review when ready.');
       setPublishingItemId(null);
       setManualSellingPrice('');
       onProductCreated?.();

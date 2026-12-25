@@ -88,7 +88,20 @@ function IdleSessionGuard() {
 export default function AppExperience({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
-    const register = () => navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined);
+    const config = {
+      apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+      storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+      messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+      appId: import.meta.env.VITE_FIREBASE_APP_ID,
+    };
+    const hasFirebaseConfig = Object.values(config).every((value) => typeof value === 'string' && value);
+    const workerParams = new URLSearchParams();
+    Object.entries(config).forEach(([key, value]) => { if (typeof value === 'string') workerParams.set(key, value); });
+    const workerUrl = hasFirebaseConfig ? '/sw.js?' + workerParams.toString() : '/sw.js';
+    const register = () => navigator.serviceWorker.register(workerUrl, { scope: '/' })
+      .catch(() => navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined));
     if (document.readyState === 'complete') void register();
     else window.addEventListener('load', register, { once: true });
     return () => window.removeEventListener('load', register);

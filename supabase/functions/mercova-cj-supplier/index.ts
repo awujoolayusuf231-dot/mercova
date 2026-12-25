@@ -346,11 +346,51 @@ Deno.serve(async (req: Request) => {
 
     if (action === "list_saved") {
       const { data, error } = await admin.from("vendor_supplier_catalogue_items")
-        .select("id,external_product_id,external_sku,title,image_url,source_currency,source_price,variant_data,imported_at")
+        .select("id,external_product_id,external_sku,title,image_url,source_currency,source_price,variant_data,product_data,imported_at")
         .eq("owner_id", ownerId).eq("provider", "cjdropshipping")
         .order("imported_at", { ascending: false }).limit(100);
       if (error) throw new Error("Could not load your private supplier catalogue.");
       return response({ items: data ?? [] });
+    }
+
+    if (action === "mirror_images") {
+      const productId = typeof input.productId === "string" ? input.productId : "";
+      const imageUrls = Array.isArray(input.imageUrls) ? input.imageUrls.filter((value): value is string => typeof value === "string").slice(0, 20) : [];
+      if (!productId || !imageUrls.length) return response({ error: "A product and at least one image URL are required." }, 400);
+      const { data: product, error: productError } = await admin.from("products")
+        .select("id,owner_id,status").eq("id", productId).maybeSingle();
+      if (productError || !product || product.owner_id !== ownerId || !["draft", "rejected"].includes(product.status)) {
+        return response({ error: "You can only import images into your own editable product draft." }, 403);
+      }
+      const { count: existingCount } = await admin.from("product_images")
+        .select("id", { count: "exact", head: true }).eq("product_id", productId);
+      const rows: { product_id: string; storage_path: string; alt_text: string; sort_order: number }[] = [];
+      for (const url of imageUrls) {
+        let parsed: URL;
+        try { parsed = new URL(url); } catch { continue; }
+        if (parsed.protocol !== "https:" || !(parsed.hostname === "cjdropshipping.com" || parsed.hostname.endsWith(".cjdropshipping.com"))) continue;
+        const imageResponse = await fetch(parsed.toString(), { signal: AbortSignal.timeout(15000), headers: { Accept: "image/avif,image/webp,image/png,image/jpeg" } });
+        if (!imageResponse.ok) continue;
+        const declaredLength = Number(imageResponse.headers.get('content-length') || 0);
+        if (declaredLength > 8 * 1024 * 1024) continue;
+        const contentType = (imageResponse.headers.get("content-type") || "").split(";")[0].toLowerCase();
+        const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : contentType === "image/avif" ? "avif" : contentType === "image/jpeg" ? "jpg" : "";
+        if (!extension) continue;
+        const bytes = new Uint8Array(await imageResponse.arrayBuffer());
+        if (!bytes.length || bytes.length > 8 * 1024 * 1024) continue;
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url));
+        const hash = Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
+        const path = ownerId + "/" + productId + "/cj-" + hash + "." + extension;
+        const { error: uploadError } = await admin.storage.from("product-images").upload(path, bytes, {
+          contentType, cacheControl: "3600", upsert: true,
+        });
+        if (uploadError) throw new Error("A CJ product image could not be copied into Mercova storage.");
+        rows.push({ product_id: productId, storage_path: path, alt_text: "CJ product image", sort_order: Number(existingCount ?? 0) + rows.length });
+      }
+      if (!rows.length) return response({ error: "CJ images could not be copied. The original primary image URL will remain as a fallback." }, 422);
+      const { error: rowsError } = await admin.from("product_images").upsert(rows, { onConflict: "product_id,storage_path" });
+      if (rowsError) throw new Error("Product images were uploaded but could not be attached to the Mercova listing.");
+      return response({ success: true, images: rows.length });
     }
 
     if (action === "remove_saved") {
