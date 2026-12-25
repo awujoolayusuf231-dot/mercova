@@ -172,7 +172,10 @@ begin
       coalesce(new.payment_status, new.status, 'updated') || '.';
     v_dedupe := 'order-update:' || new.id::text || ':' || coalesce(new.status,'') || ':' || coalesce(new.payment_status,'');
     insert into public.notifications(user_id,event_type,title,body,entity_type,entity_id,action_url,dedupe_key)
-    values (new.buyer_id,v_event,v_title,v_body,'order',new.id,'/orders',v_dedupe)
+    values (new.buyer_id,v_event,v_title,v_body,'order',new.id,'/orders',v_dedupe || ':buyer')
+    on conflict (dedupe_key) do nothing;
+    insert into public.notifications(user_id,event_type,title,body,entity_type,entity_id,action_url,dedupe_key)
+    values (new.seller_id,v_event,v_title,v_body,'order',new.id,'/seller/orders',v_dedupe || ':seller')
     on conflict (dedupe_key) do nothing;
   end if;
   return new;
