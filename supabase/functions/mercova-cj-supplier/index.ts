@@ -104,17 +104,19 @@ function extractProducts(data: unknown): Json[] {
   return products;
 }
 
-async function requireSeller(admin: ReturnType<typeof createClient>, userId: string) {
+async function requireSeller(admin: ReturnType<typeof createClient>, userId: string, requireActiveSubscription: boolean) {
   const { data: roles, error } = await admin.from("user_roles")
     .select("role").eq("user_id", userId).eq("status", "active").in("role", ["vendor", "supplier"]);
   if (error) throw new Error("Could not verify your seller permissions.");
   if (!roles?.length) throw new Error("An active Mercova vendor or supplier account is required.");
-  const { data: subscription, error: subscriptionError } = await admin.from("seller_subscriptions")
-    .select("status,current_period_end").eq("owner_id", userId).maybeSingle();
-  if (subscriptionError) throw new Error("Could not verify your seller subscription.");
-  if (!subscription || subscription.status !== "active" ||
-      (subscription.current_period_end && new Date(subscription.current_period_end).getTime() <= Date.now())) {
-    throw new Error("An active Mercova seller subscription is required to connect a supplier.");
+  if (requireActiveSubscription) {
+    const { data: subscription, error: subscriptionError } = await admin.from("seller_subscriptions")
+      .select("status,current_period_end").eq("owner_id", userId).maybeSingle();
+    if (subscriptionError) throw new Error("Could not verify your seller subscription.");
+    if (!subscription || subscription.status !== "active" ||
+        (subscription.current_period_end && new Date(subscription.current_period_end).getTime() <= Date.now())) {
+      throw new Error("An active Mercova seller subscription is required to use supplier sourcing.");
+    }
   }
 }
 
@@ -164,10 +166,9 @@ Deno.serve(async (req: Request) => {
     const { data: authData, error: authError } = await admin.auth.getUser(jwt);
     if (authError || !authData.user) return response({ error: "Your session is invalid or has expired. Please sign in again." }, 401);
     const ownerId = authData.user.id;
-    await requireSeller(admin, ownerId);
-
     const input = asRecord(await req.json());
     const action = typeof input.action === "string" ? input.action : "";
+    await requireSeller(admin, ownerId, ["connect", "search", "import"].includes(action));
 
     if (action === "connect") {
       const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
@@ -248,7 +249,14 @@ Deno.serve(async (req: Request) => {
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const variantsPayload = await cjRequest("/product/variant/query?pid=" + encodeURIComponent(productId), token);
       const details = asRecord(detailsPayload.data);
-      const variantData = variantsPayload.data ?? [];
+      const variantRoot = asRecord(variantsPayload.data);
+      const variantData = Array.isArray(variantsPayload.data)
+        ? variantsPayload.data
+        : Array.isArray(variantRoot.variants)
+          ? variantRoot.variants
+          : Array.isArray(details.variants)
+            ? details.variants
+            : [];
       const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? input.title ?? "CJ product").slice(0, 200);
       const sku = String(details.productSku ?? details.sku ?? input.sku ?? "").slice(0, 200);
       const image = typeof details.bigImage === "string" ? details.bigImage : (typeof input.imageUrl === "string" ? input.imageUrl : null);
