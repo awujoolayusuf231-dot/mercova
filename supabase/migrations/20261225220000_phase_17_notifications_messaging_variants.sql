@@ -21,8 +21,8 @@ drop policy if exists "Users read their own notifications" on public.notificatio
 create policy "Users read their own notifications" on public.notifications for select to authenticated using ((select auth.uid()) = user_id);
 drop policy if exists "Users mark their own notifications read" on public.notifications;
 create policy "Users mark their own notifications read" on public.notifications for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
-revoke insert, delete on public.notifications from anon, authenticated;
-grant select, update on public.notifications to authenticated;
+revoke insert, delete, update on public.notifications from anon, authenticated;
+grant select, update(read_at) on public.notifications to authenticated;
 
 create table if not exists public.conversations (
   id uuid primary key default gen_random_uuid(),
@@ -65,9 +65,10 @@ drop policy if exists "Recipients mark messages read" on public.messages;
 create policy "Recipients mark messages read" on public.messages for update to authenticated
 using (exists (select 1 from public.conversations c where c.id = conversation_id and (select auth.uid()) in (c.buyer_id, c.seller_id) and sender_id <> (select auth.uid())))
 with check (exists (select 1 from public.conversations c where c.id = conversation_id and (select auth.uid()) in (c.buyer_id, c.seller_id) and sender_id <> (select auth.uid())));
-grant select, insert, update on public.messages to authenticated;
+revoke update on public.messages from anon, authenticated;
+grant select, insert, update(read_at) on public.messages to authenticated;
 
-create or replace function private.start_product_conversation(p_product_id uuid)
+create or replace function public.start_product_conversation(p_product_id uuid)
 returns uuid
 language plpgsql
 security definer
@@ -92,8 +93,8 @@ begin
   return v_conversation;
 end;
 $$;
-revoke all on function private.start_product_conversation(uuid) from public, anon;
-grant execute on function private.start_product_conversation(uuid) to authenticated;
+revoke all on function public.start_product_conversation(uuid) from public, anon;
+grant execute on function public.start_product_conversation(uuid) to authenticated;
 
 create or replace function private.touch_conversation_after_message()
 returns trigger
@@ -237,7 +238,8 @@ begin
       published_at = case when status = 'published' then null else published_at end,
       updated_at = now()
   where id = v_product_id;
-  return coalesce(new, old);
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
 end;
 $$;
 drop trigger if exists product_variants_require_review on public.product_variants;
