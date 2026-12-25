@@ -83,6 +83,28 @@ export default function ProductDetailPage() {
       if (caught instanceof Error && caught.name !== 'AbortError') setShareNotice('Could not open the share menu. Copy the product link from your browser address bar.');
     }
   }
+  async function copyProductLink(platform: 'copy' | 'instagram') {
+    if (!product) return;
+    const url = window.location.origin + '/share/product/' + encodeURIComponent(product.slug);
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareNotice(platform === 'instagram' ? 'Product link copied. Paste it into an Instagram message, story link or bio.' : 'Product link copied to your clipboard.');
+    } catch { setShareNotice('Copy the product link from your browser address bar.'); }
+  }
+  function openSocialShare(platform: 'whatsapp' | 'facebook' | 'telegram' | 'x') {
+    if (!product) return;
+    const url = window.location.origin + '/share/product/' + encodeURIComponent(product.slug);
+    const text = product.name + ' — discover it on Mercova.';
+    const encodedUrl = encodeURIComponent(url);
+    const encodedText = encodeURIComponent(text);
+    const destinations = {
+      whatsapp: 'https://wa.me/?text=' + encodeURIComponent(text + ' ' + url),
+      facebook: 'https://www.facebook.com/sharer/sharer.php?u=' + encodedUrl,
+      telegram: 'https://t.me/share/url?url=' + encodedUrl + '&text=' + encodedText,
+      x: 'https://twitter.com/intent/tweet?url=' + encodedUrl + '&text=' + encodedText,
+    };
+    window.open(destinations[platform], '_blank', 'noopener,noreferrer');
+  }
   function addToBag(buyNow: boolean) {
     if (!product) return;
     if (variants.length && !selectedVariant) { setMessage('Please select a product option before adding it to your bag.'); return; }
@@ -113,7 +135,8 @@ export default function ProductDetailPage() {
             <div className="mt-6 rounded-2xl border border-black/[.06] bg-[#fafafa] p-4"><p className="text-xs font-extrabold">{sellerLabel}</p>{store ? <a href={'/store/'+store.slug} className="mt-1 inline-flex text-xs font-bold text-[#D71920]">{store.store_name} · Visit store ↗</a> : <p className="mt-1 text-[10px] text-[#888]">{product.owner_role === 'platform' ? 'Official Mercova listing' : 'Verified marketplace supplier'}</p>}<p className="mt-3 text-[10px] text-[#888]">{available ? 'Available to order' : 'Currently out of stock'}</p></div>
             {message && <p role="status" className="mt-4 rounded-xl bg-green-50 p-3 text-xs font-bold text-green-800">{message}</p>}
             <div className="mt-6 grid gap-3 sm:grid-cols-2"><button type="button" onClick={()=>addToBag(false)} disabled={!available} className="rounded-full border border-[#D71920] px-6 py-4 text-xs font-extrabold text-[#D71920] disabled:opacity-40">Add to bag</button><button type="button" onClick={()=>addToBag(true)} disabled={!available} className="rounded-full bg-[#D71920] px-6 py-4 text-xs font-extrabold text-white disabled:bg-[#ddd]">Buy now</button></div>
-            <div className="mt-4 grid grid-cols-2 gap-2"><button type="button" onClick={() => void messageSeller()} className="rounded-full border border-black/10 px-4 py-3 text-[10px] font-extrabold hover:border-[#D71920] hover:text-[#D71920]">Message seller</button><button type="button" onClick={() => void shareProduct()} className="rounded-full border border-black/10 px-4 py-3 text-[10px] font-extrabold hover:border-[#D71920] hover:text-[#D71920]">Share product ↗</button></div>{shareNotice && <p role="status" className="mt-3 text-[10px] text-[#177245]">{shareNotice}</p>}
+            <div className="mt-4 grid grid-cols-2 gap-2"><button type="button" onClick={() => void messageSeller()} className="rounded-full border border-black/10 px-4 py-3 text-[10px] font-extrabold hover:border-[#D71920] hover:text-[#D71920]">Message seller</button><button type="button" onClick={() => void shareProduct()} className="rounded-full border border-black/10 px-4 py-3 text-[10px] font-extrabold hover:border-[#D71920] hover:text-[#D71920]">More share options ↗</button></div>
+            <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={() => openSocialShare('whatsapp')} className="rounded-full bg-[#f1faf4] px-3 py-2 text-[9px] font-bold text-[#177245]">WhatsApp</button><button type="button" onClick={() => openSocialShare('facebook')} className="rounded-full bg-[#f1f5ff] px-3 py-2 text-[9px] font-bold text-[#2453a6]">Facebook</button><button type="button" onClick={() => openSocialShare('telegram')} className="rounded-full bg-[#eff8ff] px-3 py-2 text-[9px] font-bold text-[#0878b9]">Telegram</button><button type="button" onClick={() => openSocialShare('x')} className="rounded-full bg-[#f4f4f4] px-3 py-2 text-[9px] font-bold text-[#222]">X</button><button type="button" onClick={() => void copyProductLink('instagram')} className="rounded-full bg-[#fff2f6] px-3 py-2 text-[9px] font-bold text-[#a52b65]">Instagram · Copy link</button><button type="button" onClick={() => void copyProductLink('copy')} className="rounded-full border border-black/10 px-3 py-2 text-[9px] font-bold">Copy link</button></div>{shareNotice && <p role="status" className="mt-3 text-[10px] text-[#177245]">{shareNotice}</p>}
             <p className="mt-5 text-[10px] leading-5 text-[#aaa]">Your order is assigned to the product owner. Seller-specific payment instructions are shown securely at checkout.</p>
           </section>
         </div>
