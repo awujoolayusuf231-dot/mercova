@@ -7,7 +7,7 @@ type Store = {
   logo_url: string | null; banner_url: string | null; contact_phone: string | null; status: string;
 };
 type Product = {
-  id: string; name: string; slug: string; short_description: string | null;
+  id: string; name: string; slug: string; short_description: string | null; external_image_url: string | null;
   price: number; currency: string; stock_quantity: number | null; reserved_quantity: number;
   categories: { name: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
@@ -18,7 +18,7 @@ const formatPrice = (price: number, currency: string) => new Intl.NumberFormat('
 
 function imageFor(product: Product) {
   const first = [...(product.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order)[0];
-  return first ? supabase.storage.from('product-images').getPublicUrl(first.storage_path).data.publicUrl : fallbackImage;
+  return first ? supabase.storage.from('product-images').getPublicUrl(first.storage_path).data.publicUrl : product.external_image_url || fallbackImage;
 }
 
 export default function SellerStorefront() {
@@ -54,7 +54,7 @@ export default function SellerStorefront() {
       }
       setStore(storeData as Store);
       const { data: productData, error: productError } = await supabase.from('products')
-        .select('id,name,slug,short_description,price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order)')
+        .select('id,name,slug,short_description,external_image_url,price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order)')
         .eq('owner_id', storeData.owner_id)
         .eq('status', 'published')
         .eq('is_active', true)
