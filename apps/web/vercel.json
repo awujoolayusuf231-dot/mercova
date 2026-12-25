@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/messages",
+      "destination": "/index.html"
+    },
+    {
       "source": "/share/product/:slug",
       "destination": "/api/share/product/:slug"
     },
