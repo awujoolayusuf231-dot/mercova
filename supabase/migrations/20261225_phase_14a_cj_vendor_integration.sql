@@ -76,7 +76,8 @@ on public.vendor_supplier_catalogue_items for select to authenticated
 using (owner_id = (select auth.uid()));
 
 revoke all on public.vendor_supplier_connections from anon, authenticated;
-grant select on public.vendor_supplier_connections to authenticated;
+grant select (id, owner_id, provider, provider_account_id, connected_at, last_checked_at, created_at, updated_at)
+  on public.vendor_supplier_connections to authenticated;
 revoke all on public.vendor_supplier_catalogue_items from anon, authenticated;
 grant select on public.vendor_supplier_catalogue_items to authenticated;
 
