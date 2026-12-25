@@ -234,7 +234,8 @@ export default function CustomerOrders() {
       p_payment_proof_path: uploadedPath,
     });
     if (reportError) {
-      if (uploadedPath) await supabase.storage.from('payment-evidence').remove([uploadedPath]);
+      // Keep the private upload on an uncertain RPC outcome; the server may have committed
+      // the evidence row even if the client lost the response. Unlinked files remain private.
       setError(reportError.message);
     } else {
       setPaymentProofFiles((current) => ({ ...current, [order.id]: undefined }));
