@@ -42,6 +42,7 @@ async function invokeSupplier<T>(body: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
+const money = (value: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(value);
 const usd = (value: number | null) => value === null
   ? 'Price unavailable'
   : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value);
@@ -173,9 +174,11 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
     let productId = '';
     try {
       const slugBase = item.title.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || 'cj-product';
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError || !authData.user) throw new Error('Your seller session has expired. Please sign in again.');
       const { data: product, error: productError } = await supabase.from('products').insert({
-        owner_id: (await supabase.auth.getUser()).data.user?.id,
-        created_by: (await supabase.auth.getUser()).data.user?.id,
+        owner_id: authData.user.id,
+        created_by: authData.user.id,
         owner_role: ownerRole,
         category_id: listingCategoryId,
         name: item.title,
@@ -192,10 +195,9 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
       }).select('id').single();
       if (productError || !product) throw productError ?? new Error('Mercova could not create this product draft.');
       productId = product.id;
-      const user = await supabase.auth.getUser();
       const { error: sourceError } = await supabase.from('vendor_product_sources').insert({
         product_id: productId,
-        owner_id: user.data.user?.id,
+        owner_id: authData.user.id,
         provider: 'cjdropshipping',
         catalogue_item_id: item.id,
         external_product_id: item.external_product_id,
