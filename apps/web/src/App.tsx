@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AuthDialog from './components/AuthDialog';
+import NotificationBell from './components/NotificationBell';
+import { disableMercovaPush } from './lib/push';
 import { addCartLine, readCart } from './lib/cart';
 import { supabase } from './lib/supabase';
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
@@ -13,6 +15,7 @@ const AdminOrderDesk = lazy(() => import('./pages/AdminOrderDesk'));
 const AdminPlatformPayments = lazy(() => import('./pages/AdminPlatformPayments'));
 const MarketplaceBrowsePage = lazy(() => import('./pages/MarketplaceBrowsePage'));
 const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage'));
+const MessagingPage = lazy(() => import('./pages/MessagingPage'));
 
 type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left' | 'right' | 'home' | 'grid' | 'sparkle';
 type Category = { id: string; name: string; slug: string; image_url: string | null };
@@ -111,6 +114,7 @@ export default function App() {
   const isExploreRoute = currentPath === '/explore';
   const isCategoryRoute = /^\/category\/[^/]+$/.test(currentPath);
   const isProductRoute = /^\/product\/[^/]+$/.test(currentPath);
+  const isMessagesRoute = currentPath === '/messages';
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -182,7 +186,7 @@ export default function App() {
     return categoryMatches && savedMatches && queryMatches;
   }), [catalogueProducts, selectedCategory, showSaved, saved, search]);
 
-  async function signOut() { await supabase.auth.signOut(); setAccountMenuOpen(false); setMobileMenuOpen(false); }
+  async function signOut() { try { await disableMercovaPush(); } catch { /* keep sign-out available if push cleanup is unavailable */ } await supabase.auth.signOut(); setAccountMenuOpen(false); setMobileMenuOpen(false); }
   function openAccount() { if (accountEmail) setAccountMenuOpen((open) => !open); else setAuthOpen(true); }
   function toggleSaved(id: string) { setSaved((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]); }
   function addProductToCart(productId: string) {
@@ -214,6 +218,7 @@ export default function App() {
   if (isSellerStorefrontRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f6f4] text-sm text-[#777]">Opening independent store…</div>}><SellerStorefront /></Suspense>;
   if (isShopRoute || isExploreRoute || isCategoryRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f8f8f8] text-sm text-[#777]">Loading marketplace…</div>}><MarketplaceBrowsePage mode={isExploreRoute ? 'explore' : isCategoryRoute ? 'category' : 'shop'} /></Suspense>;
   if (isProductRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f8f8f8] text-sm text-[#777]">Loading product…</div>}><ProductDetailPage /></Suspense>;
+  if (isMessagesRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f8f8f8] text-sm text-[#777]">Loading messages…</div>}><MessagingPage /></Suspense>;
   const slide = slides[activeSlide];
 
   return (
@@ -225,6 +230,7 @@ export default function App() {
           <nav className="hidden items-center gap-6 text-[12px] font-semibold text-[#555] xl:flex"><a className="nav-link" href="/shop">Shop</a><a className="nav-link" href="/explore">Explore</a><a className="nav-link" href="#stores">Independent stores</a><a className="nav-link" href="/seller">Sell on Mercova</a><a className="nav-link" href="#about">Our story</a></nav>
           <label className="desktop-search hidden min-w-0 flex-1 items-center gap-2 rounded-full border border-black/10 bg-[#f8f8f8] px-4 py-2.5 transition focus-within:border-[#D71920] focus-within:bg-white lg:flex lg:max-w-[260px] xl:max-w-[300px]"><Icon name="search" className="h-4 w-4 shrink-0 text-[#888]" /><input value={search} onChange={(event) => { setSearch(event.target.value); setShowSaved(false); }} onKeyDown={(event) => { if (event.key === 'Enter') runSearch(); }} placeholder="Search products..." aria-label="Search the Mercova catalogue" className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[#999]" />{search && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="text-xs font-bold text-[#D71920]">×</button>}</label>
           <div className="hidden items-center gap-3 lg:flex">
+            {accountEmail && <><NotificationBell /><a href="/messages" aria-label="Open messages" className="rounded-full border border-black/10 px-3 py-2 text-[11px] font-bold hover:border-[#D71920]">Messages</a></>}
             <a href="/cart" className="rounded-full border border-black/10 px-3 py-2 text-[11px] font-bold hover:border-[#D71920]">Bag ({cartCount})</a>
             <a href="/orders" className="rounded-full border border-black/10 px-3 py-2 text-[11px] font-bold hover:border-[#D71920]">My orders</a>
             {accountEmail ? <div className="relative">
@@ -234,7 +240,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-2 lg:hidden"><button type="button" onClick={() => setMobileMenuOpen((open) => !open)} aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'} className="grid h-10 w-10 place-items-center rounded-full bg-[#f6f6f6]"><Icon name={mobileMenuOpen ? 'close' : 'menu'} /></button></div>
         </div>
-        {mobileMenuOpen && <nav className="mobile-menu-panel grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-xl px-3 py-3" href="/cart" onClick={() => setMobileMenuOpen(false)}>Shopping bag ({cartCount})</a><a className="rounded-xl px-3 py-3" href="/orders" onClick={() => setMobileMenuOpen(false)}>My orders</a><a className="rounded-xl px-3 py-3" href="/shop" onClick={() => setMobileMenuOpen(false)}>Shop all products</a><a className="rounded-xl px-3 py-3" href="/explore" onClick={() => setMobileMenuOpen(false)}>Explore categories</a><a className="rounded-xl px-3 py-3" href="/seller" onClick={() => setMobileMenuOpen(false)}>Seller workspace</a><a className="rounded-xl px-3 py-3" href="#about" onClick={() => setMobileMenuOpen(false)}>Our story</a>{isAdmin && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/admin">Open admin dashboard →</a>}{hasSellerRole && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/seller">Open seller workspace →</a>}{accountEmail && <><p className="px-3 pt-2 text-xs text-[#888]">{accountEmail}</p><button type="button" onClick={signOut} className="rounded-xl px-3 py-3 text-left">Sign out</button></>}{!accountEmail && <button type="button" onClick={() => { setMobileMenuOpen(false); setAuthOpen(true); }} className="rounded-xl bg-[#D71920] px-3 py-3 text-left font-bold text-white">Sign in / Create account</button>}</nav>}
+        {mobileMenuOpen && <nav className="mobile-menu-panel grid gap-1 border-t border-black/5 bg-white px-5 py-4 text-sm font-semibold lg:hidden"><a className="rounded-xl px-3 py-3" href="/cart" onClick={() => setMobileMenuOpen(false)}>Shopping bag ({cartCount})</a><a className="rounded-xl px-3 py-3" href="/orders" onClick={() => setMobileMenuOpen(false)}>My orders</a>{accountEmail && <><div className="px-3 py-2"><NotificationBell /></div><a className="rounded-xl px-3 py-3" href="/messages" onClick={() => setMobileMenuOpen(false)}>Messages</a></>}<a className="rounded-xl px-3 py-3" href="/shop" onClick={() => setMobileMenuOpen(false)}>Shop all products</a><a className="rounded-xl px-3 py-3" href="/explore" onClick={() => setMobileMenuOpen(false)}>Explore categories</a><a className="rounded-xl px-3 py-3" href="/seller" onClick={() => setMobileMenuOpen(false)}>Seller workspace</a><a className="rounded-xl px-3 py-3" href="#about" onClick={() => setMobileMenuOpen(false)}>Our story</a>{isAdmin && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/admin">Open admin dashboard →</a>}{hasSellerRole && <a className="rounded-xl bg-red-50 px-3 py-3 font-bold text-[#D71920]" href="/seller">Open seller workspace →</a>}{accountEmail && <><p className="px-3 pt-2 text-xs text-[#888]">{accountEmail}</p><button type="button" onClick={signOut} className="rounded-xl px-3 py-3 text-left">Sign out</button></>}{!accountEmail && <button type="button" onClick={() => { setMobileMenuOpen(false); setAuthOpen(true); }} className="rounded-xl bg-[#D71920] px-3 py-3 text-left font-bold text-white">Sign in / Create account</button>}</nav>}
       </header>
 
       <main>
