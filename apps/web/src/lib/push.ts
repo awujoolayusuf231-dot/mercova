@@ -21,6 +21,8 @@ export async function enableMercovaPush(): Promise<void> {
   if (Notification.permission === 'denied') throw new Error('Notifications are blocked in this browser. Enable them in your browser site settings.');
   const firebase = window.firebase;
   if (!firebase) throw new Error('Firebase Messaging could not load. Refresh the page and try again.');
+  const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (permission !== 'granted') throw new Error('Allow notifications in your browser to receive Mercova alerts.');
   if (!(await firebase.messaging.isSupported())) throw new Error('This browser does not support Firebase web messaging.');
 
   const registrationUrl = new URLSearchParams({
@@ -34,8 +36,6 @@ export async function enableMercovaPush(): Promise<void> {
   // Re-register the existing root-scoped Mercova PWA worker with Firebase config.
   // This updates the same registration instead of replacing the PWA with a second worker.
   const registration = await navigator.serviceWorker.register('/sw.js?' + registrationUrl.toString(), { scope: '/' });
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') throw new Error('Allow notifications in your browser to receive Mercova alerts.');
   const app = firebase.apps.length ? firebase.app() : firebase.initializeApp(config);
   const messaging = firebase.messaging(app);
   const token = await messaging.getToken({ vapidKey, serviceWorkerRegistration: registration });
