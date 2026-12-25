@@ -329,7 +329,7 @@ begin
 
   return jsonb_build_object('success',true,'status','payment_reported');
 end;
-$function$
+$function$;
 
 
 -- Enforce publication moderation at the database boundary. Vendor clients cannot publish by
