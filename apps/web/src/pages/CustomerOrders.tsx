@@ -25,6 +25,7 @@ type MarketplaceOrder = {
   total_amount: number;
   shipping_address: Record<string, string>;
   buyer_note: string | null;
+  seller_note: string | null;
   payment_instructions_snapshot: string;
   payment_contact_snapshot: string | null;
   payment_bank_name_snapshot: string | null;
@@ -309,6 +310,7 @@ export default function CustomerOrders() {
                     <div><p className="font-extrabold">Order activity</p><div className="mt-2 space-y-2">{(order.order_events ?? []).map((item) => <div key={item.id} className="border-l-2 border-[#D71920]/30 pl-3"><p className="font-bold">{item.event_type.replace(/_/g,' ')}</p><p className="mt-0.5 text-[10px] text-[#999]">{new Date(item.created_at).toLocaleString()}</p>{item.note && <p className="mt-1 text-[10px] leading-5 text-[#777]">{item.note}</p>}</div>)}</div></div>
                   </div>}
                   {order.tracking_carrier && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-xs"><p className="font-extrabold text-blue-900">Shipment tracking</p><p className="mt-1 text-blue-800">{order.tracking_carrier} · {order.tracking_number}</p>{order.tracking_url && <a className="mt-2 inline-block font-bold text-blue-900 underline" href={order.tracking_url} target="_blank" rel="noreferrer">Open tracking page ↗</a>}</div>}
+                  {order.payment_status === 'rejected' && <div className="mt-4 rounded-xl border border-red-100 bg-red-50 p-4 text-xs leading-5 text-red-900"><p className="font-extrabold">Seller could not verify this payment</p><p className="mt-1">{order.seller_note || 'Please check your transfer details and contact the seller if you believe the payment was received.'}</p>{(order.order_payment_evidence ?? []).map((evidence) => <button key={evidence.id} type="button" onClick={() => void openPaymentEvidence(evidence.storage_path)} className="mt-2 mr-2 rounded-full border border-red-200 bg-white px-3 py-2 text-[10px] font-bold">View previous receipt ↗</button>)}</div>}
                   {canReport && <form onSubmit={(event) => void reportPayment(event, order)} className="mt-5 rounded-2xl border border-black/[.06] p-4">
                     <p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">PAY THE SELLER DIRECTLY</p><p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-[#555]">{order.payment_instructions_snapshot}</p>
                     <p className="mt-2 text-[10px] font-bold text-[#95621b]">Payment window closes: {new Date(order.payment_expires_at).toLocaleString()}</p>
