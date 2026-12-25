@@ -11,6 +11,7 @@ type OrderItem = {
   quantity: number;
   unit_price: number;
   line_total: number;
+  variant_snapshot?: { label?: string; options?: Record<string, string> } | null;
 };
 type OrderEvent = { id: string; event_type: string; from_status: string | null; to_status: string | null; note: string | null; created_at: string };
 type MarketplaceOrder = {
@@ -120,7 +121,7 @@ function ReviewForm({ order, onDone }: { order: MarketplaceOrder; onDone: () => 
       <label className="mt-3 block text-xs font-bold">Your seller feedback (optional)<textarea value={sellerComment} onChange={(event) => setSellerComment(event.target.value)} maxLength={1200} rows={2} className="mt-2 w-full rounded-xl border border-black/10 bg-white px-3 py-3 text-sm font-normal outline-none focus:border-[#D71920]" placeholder="Share your experience with this seller." /></label>
       <div className="mt-5 space-y-3">
         {order.order_items.map((item) => <div key={item.id} className="rounded-xl bg-white p-3">
-          <p className="text-xs font-extrabold">{item.product_name_snapshot}</p>
+          <p className="text-xs font-extrabold">{item.product_name_snapshot}</p>{item.variant_snapshot?.label && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Option: {item.variant_snapshot.label}</p>}
           <div className="mt-2 grid gap-2 sm:grid-cols-[150px_1fr]">
             <label className="text-[10px] font-bold text-[#666]">Product rating<select value={ratings[item.id] ?? 5} onChange={(event) => setRatings((current) => ({ ...current, [item.id]: Number(event.target.value) }))} className="mt-1.5 w-full rounded-lg border border-black/10 bg-white px-2 py-2 text-xs">{[5,4,3,2,1].map((value) => <option key={value} value={value}>{value} star{value === 1 ? '' : 's'}</option>)}</select></label>
             <label className="text-[10px] font-bold text-[#666]">Product feedback (optional)<input value={comments[item.id] ?? ''} onChange={(event) => setComments((current) => ({ ...current, [item.id]: event.target.value }))} maxLength={1200} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2 text-xs font-normal" placeholder="What should other buyers know?" /></label>
@@ -302,7 +303,7 @@ export default function CustomerOrders() {
                 <div className="min-w-0">
                   <div className="space-y-3">{order.order_items.map((item) => <div key={item.id} className="flex items-center gap-3 rounded-xl bg-[#fafafa] p-3">
                     <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#eee]">{item.product_image_path_snapshot && <img src={supabase.storage.from('product-images').getPublicUrl(item.product_image_path_snapshot).data.publicUrl} alt="" className="h-full w-full object-cover" />}</div>
-                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-extrabold">{item.product_name_snapshot}</p><p className="mt-1 text-[10px] text-[#888]">Qty {item.quantity} · {money(Number(item.unit_price), order.currency)}</p></div><p className="shrink-0 text-xs font-black">{money(Number(item.line_total), order.currency)}</p>
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-extrabold">{item.product_name_snapshot}</p><p className="mt-1 text-[10px] text-[#888]">Qty {item.quantity} · {money(Number(item.unit_price), order.currency)}</p>{item.variant_snapshot?.label && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Option: {item.variant_snapshot.label}</p>}</div><p className="shrink-0 text-xs font-black">{money(Number(item.line_total), order.currency)}</p>
                   </div>)}</div>
                   <div className="mt-4 flex items-center justify-between border-t border-black/[.06] pt-4"><span className="text-xs font-bold text-[#777]">Order total</span><strong className="text-xl font-black">{money(Number(order.total_amount), order.currency)}</strong></div>
                   <button type="button" onClick={() => setExpanded((current) => ({ ...current, [order.id]: !current[order.id] }))} className="mt-3 text-[10px] font-extrabold text-[#D71920]">{expanded[order.id] ? 'Hide order details ↑' : 'View order details ↓'}</button>
