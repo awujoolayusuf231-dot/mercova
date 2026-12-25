@@ -20,7 +20,7 @@ type IconName = 'search' | 'user' | 'menu' | 'close' | 'heart' | 'arrow' | 'left
 type Category = { id: string; name: string; slug: string; image_url: string | null };
 type FeaturedStore = { id: string; store_name: string; slug: string; description: string; logo_url: string | null; banner_url: string | null };
 type Product = {
-  id: string; name: string; slug: string; short_description: string | null; external_image_url?: string | null; description: string | null;
+  id: string; name: string; slug: string; short_description: string | null; external_image_url?: string | null; external_image_urls?: string[] | null; description: string | null;
   price: number; compare_at_price: number | null; currency: string; stock_quantity: number | null; reserved_quantity: number;
   category_id: string | null; categories: { name: string; slug?: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
@@ -52,7 +52,7 @@ function formatProductPrice(amount: number, currency: string) {
 
 function productImage(product: Product) {
   const firstImage = [...(product.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order)[0];
-  return firstImage ? supabase.storage.from('product-images').getPublicUrl(firstImage.storage_path).data.publicUrl : product.external_image_url || fallbackArtwork;
+  return firstImage ? supabase.storage.from('product-images').getPublicUrl(firstImage.storage_path).data.publicUrl : product.external_image_urls?.[0] || product.external_image_url || fallbackArtwork;
 }
 
 function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: string }) {
@@ -146,7 +146,7 @@ export default function App() {
       setCatalogueError('');
       const [categoryResult, productResult, storesResult, ratingsResult] = await Promise.all([
         supabase.from('categories').select('id,name,slug,image_url').eq('is_active', true).order('sort_order', { ascending: true }),
-        supabase.from('products').select('id,name,slug,short_description,external_image_url,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' }).eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).range(0, 23),
+        supabase.from('products').select('id,name,slug,short_description,external_image_url,external_image_urls,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' }).eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).range(0, 23),
         supabase.from('seller_stores').select('id,store_name,slug,description,logo_url,banner_url').eq('status', 'published').eq('is_featured', true).order('featured_order', { ascending: true }).limit(8),
         supabase.from('product_review_summaries').select('product_id,average_rating,review_count'),
       ]);
