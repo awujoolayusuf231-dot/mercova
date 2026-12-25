@@ -12,6 +12,7 @@ type Category = { id: string; name: string };
 type SellerProduct = { id: string; name: string; slug: string; price: number; stock_quantity: number | null; status: string; created_at: string; categories: { name: string } | null };
 type RoleApplication = { id: string; requested_role: SellerRole; business_name: string; status: string; created_at: string; admin_note?: string | null };
 type SellerSubscription = { status: string; current_period_end: string | null; plan: { name: string; slug: string; max_products: number | null } | null };
+type ManualVariant = { variant_label: string; option_values: Record<string, string>; price: null; stock_quantity: null; image_url: null; is_active: true; sort_order: number };
 
 
 
@@ -42,6 +43,7 @@ export default function SellerDashboard() {
   const [stock, setStock] = useState('');
   const [shortDescription, setShortDescription] = useState('');
   const [description, setDescription] = useState('');
+  const [variantLines, setVariantLines] = useState('');
   const [photos, setPhotos] = useState<File[]>([]);
   const [productBusy, setProductBusy] = useState(false);
   const [productError, setProductError] = useState('');
@@ -154,7 +156,7 @@ export default function SellerDashboard() {
     }
     const invalid = files.find((file) => !allowed.includes(file.type) || file.size > 10 * 1024 * 1024);
     if (invalid) {
-      setProductError('Images must be JPG, PNG, WebP or AVIF and no larger than 10 MB each.');
+      setProductError('Choose JPG, PNG, WebP or AVIF images no larger than 10 MB each. If your phone offers a format the browser cannot upload, choose its most compatible photo option.');
       event.target.value = '';
       setPhotos([]);
       return;
@@ -178,6 +180,22 @@ export default function SellerDashboard() {
     if (!Number.isFinite(numericPrice) || numericPrice <= 0) { setProductError('Enter a valid product price greater than zero.'); return; }
     if (numericCompare !== null && (!Number.isFinite(numericCompare) || numericCompare < numericPrice)) { setProductError('The previous price must be equal to or higher than the current price.'); return; }
     if (numericStock !== null && (!Number.isInteger(numericStock) || numericStock < 0)) { setProductError('Stock quantity must be a whole number of zero or more.'); return; }
+    const manualVariants: ManualVariant[] = [];
+    const variantLinesInput = variantLines.split('\n').map((line) => line.trim()).filter(Boolean);
+    for (const [index, line] of variantLinesInput.entries()) {
+      const options: Record<string, string> = {};
+      for (const part of line.split('|')) {
+        const separator = part.indexOf(':');
+        if (separator < 1 || !part.slice(separator + 1).trim()) { setProductError('Variant format: Size: Small | Colour: Red — add one complete variant combination per line.'); return; }
+        const key = part.slice(0, separator).trim().slice(0, 60);
+        const value = part.slice(separator + 1).trim().slice(0, 100);
+        if (!key || !value || options[key]) { setProductError('Each variant line needs unique option names and values.'); return; }
+        options[key] = value;
+      }
+      const label = Object.entries(options).map(([key, value]) => key + ': ' + value).join(' · ');
+      manualVariants.push({ variant_label: label.slice(0, 180), option_values: options, price: null, stock_quantity: null, image_url: null, is_active: true, sort_order: index });
+    }
+    if (manualVariants.length > 100) { setProductError('A product can have no more than 100 variant combinations.'); return; }
 
     setProductBusy(true);
     let createdProductId = '';
@@ -204,6 +222,10 @@ export default function SellerDashboard() {
       }).select('id').single();
       if (createError) throw createError;
       createdProductId = created.id as string;
+      if (manualVariants.length) {
+        const { error: variantError } = await supabase.from('product_variants').insert(manualVariants.map((variant) => ({ ...variant, product_id: createdProductId })));
+        if (variantError) throw new Error('The product was created, but its variants could not be saved: ' + variantError.message);
+      }
 
       const imageRows: { product_id: string; storage_path: string; alt_text: string; sort_order: number }[] = [];
       for (const [index, file] of photos.entries()) {
@@ -233,6 +255,7 @@ export default function SellerDashboard() {
       setStock('');
       setShortDescription('');
       setDescription('');
+      setVariantLines('');
       setPhotos([]);
       if (photoInput.current) photoInput.current.value = '';
       setSection('products');
@@ -332,7 +355,8 @@ export default function SellerDashboard() {
             <label className="block text-xs font-bold">Available quantity (optional)<input type="number" min="0" step="1" value={stock} onChange={(event) => setStock(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Leave blank if not tracked" /></label>
             <label className="block text-xs font-bold md:col-span-2">Short description<input maxLength={220} value={shortDescription} onChange={(event) => setShortDescription(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="A clear one-line summary of the product" /></label>
             <label className="block text-xs font-bold md:col-span-2">Full description<textarea rows={5} maxLength={5000} value={description} onChange={(event) => setDescription(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Describe materials, size, usage, condition, included items and other important details." /></label>
-            <div className="md:col-span-2"><label className="block text-xs font-bold">Product photos <span className="font-normal text-[#888]">(1–5 images, maximum 10 MB each)</span></label><div className="mt-2 rounded-2xl border border-dashed border-black/20 bg-[#fafafa] p-5"><input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple onChange={choosePhotos} className="block w-full text-xs text-[#555] file:mr-3 file:rounded-full file:border-0 file:bg-red-50 file:px-4 file:py-2.5 file:text-xs file:font-bold file:text-[#D71920]" /><p className="mt-3 text-[10px] leading-5 text-[#999]">Use clear, well-lit photos of the actual product. JPG, PNG, WebP and AVIF are supported.</p>{photos.length > 0 && <p className="mt-2 text-xs font-bold text-[#555]">{photos.length} image{photos.length > 1 ? 's' : ''} selected: {photos.map((file) => file.name).join(', ')}</p>}</div></div>
+            <label className="block text-xs font-bold md:col-span-2">Product variants / options (optional)<textarea rows={4} maxLength={12000} value={variantLines} onChange={(event) => setVariantLines(event.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" placeholder={'Size: Small | Colour: Red\nSize: Medium | Colour: Red\nSize: Small | Colour: Blue'} /><span className="mt-2 block text-[10px] font-normal leading-5 text-[#888]">Add one selectable combination per line. Example: Size: Small | Colour: Red. Buyers must choose a variant before adding the product to their bag.</span></label>
+            <div className="md:col-span-2"><label className="block text-xs font-bold">Product photos <span className="font-normal text-[#888]">(1–5 images, maximum 10 MB each)</span></label><div className="mt-2 rounded-2xl border border-dashed border-black/20 bg-[#fafafa] p-5"><input ref={photoInput} type="file" accept="image/*" multiple onChange={choosePhotos} className="block w-full text-xs text-[#555] file:mr-3 file:rounded-full file:border-0 file:bg-red-50 file:px-4 file:py-2.5 file:text-xs file:font-bold file:text-[#D71920]" /><p className="mt-3 text-[10px] leading-5 text-[#999]">Use clear, well-lit photos of the actual product. Choose images from your computer or your phone’s photo gallery. JPG, PNG, WebP and AVIF are supported.</p>{photos.length > 0 && <p className="mt-2 text-xs font-bold text-[#555]">{photos.length} image{photos.length > 1 ? 's' : ''} selected: {photos.map((file) => file.name).join(', ')}</p>}</div></div>
           </div>
           {productError && <p role="alert" className="mt-5 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{productError}</p>}
           {productNotice && <p role="status" className="mt-5 rounded-xl bg-green-50 px-4 py-3 text-xs leading-5 text-green-800">{productNotice}</p>}
