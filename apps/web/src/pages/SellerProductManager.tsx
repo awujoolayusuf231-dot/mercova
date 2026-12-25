@@ -134,6 +134,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     const finalPrice = source && autoPrice
       ? Math.ceil((Number(source.source_price) * Number(source.exchange_rate) * (1 + numericMargin / 100)) / 10) * 10
       : numericPrice;
+    if (numericCompare !== null && numericCompare < finalPrice) { setError('Previous price must be equal to or higher than the final selling price.'); return; }
     const { error: updateError } = await supabase.from('products').update({
       name: name.trim(), sku: sku.trim() || null, category_id: categoryId || null,
       short_description: shortDescription.trim() || null, description: description.trim() || null,
