@@ -62,7 +62,7 @@ async function sendPush(admin: ReturnType<typeof createClient>, notification: Js
           token: deviceToken,
           notification: { title: String(notification.title || "Mercova"), body: String(notification.body || "You have a new update.") },
           data: { url: link, notificationId: String(notification.id || "") },
-          webpush: { fcm_options: { link }, notification: { icon: siteUrl.replace(/\/$/, "") + "/icon-192.png" } },
+          webpush: { fcm_options: { link }, notification: { icon: siteUrl.replace(/\/$/, "") + "/mercova-icon.svg" } },
         },
       }),
     });
