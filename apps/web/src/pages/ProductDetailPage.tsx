@@ -85,7 +85,8 @@ export default function ProductDetailPage() {
   }
   function addToBag(buyNow: boolean) {
     if (!product) return;
-    if (variants.length && !selectedVariant) { setMessage('Please select a product option before adding it to your bag.'); return; }\n    addCartLine(product.id, 1, selectedVariant?.id ?? null, selectedVariant?.variant_label ?? null);
+    if (variants.length && !selectedVariant) { setMessage('Please select a product option before adding it to your bag.'); return; }
+    addCartLine(product.id, 1, selectedVariant?.id ?? null, selectedVariant?.variant_label ?? null);
     if (buyNow) window.location.href = '/cart';
     else setMessage('Added to your bag. Your item is ready in the shopping cart.');
   }
