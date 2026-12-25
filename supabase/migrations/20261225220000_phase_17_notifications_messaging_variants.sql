@@ -304,3 +304,30 @@ $$;
 drop trigger if exists products_notify_review_result on public.products;
 create trigger products_notify_review_result after update of status on public.products
 for each row execute function private.notify_product_review_result();
+
+-- A browser push token belongs to one signed-in account at a time. Reassigning it
+-- prevents a shared device from continuing to receive the previous account's alerts.
+alter table public.push_devices drop constraint if exists push_devices_user_id_device_token_key;
+create unique index if not exists push_devices_device_token_unique on public.push_devices(device_token);
+
+create or replace function public.register_push_device(p_device_token text)
+returns void
+language plpgsql
+security definer
+set search_path = public, private
+as $$
+declare
+  v_user uuid := auth.uid();
+begin
+  if v_user is null then raise exception 'Sign in before registering push notifications.'; end if;
+  if p_device_token is null or length(p_device_token) < 40 or length(p_device_token) > 4096 then
+    raise exception 'The push device token is invalid.';
+  end if;
+  insert into public.push_devices(user_id, device_token, platform, updated_at)
+  values (v_user, p_device_token, 'web', now())
+  on conflict (device_token) do update
+    set user_id = excluded.user_id, platform = excluded.platform, updated_at = now();
+end;
+$$;
+revoke all on function public.register_push_device(text) from public, anon;
+grant execute on function public.register_push_device(text) to authenticated;
