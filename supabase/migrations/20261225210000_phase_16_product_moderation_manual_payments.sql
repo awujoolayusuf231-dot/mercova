@@ -271,7 +271,7 @@ begin
 
   return jsonb_build_object('orders', v_result, 'reused', false);
 end;
-$function$
+$function$;
 
 
 -- Replace the older four-argument RPC so clients cannot report a bank transfer without evidence.
