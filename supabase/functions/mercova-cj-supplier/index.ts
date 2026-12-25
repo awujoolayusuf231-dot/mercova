@@ -371,6 +371,8 @@ Deno.serve(async (req: Request) => {
         if (parsed.protocol !== "https:" || !(parsed.hostname === "cjdropshipping.com" || parsed.hostname.endsWith(".cjdropshipping.com"))) continue;
         const imageResponse = await fetch(parsed.toString(), { signal: AbortSignal.timeout(15000), headers: { Accept: "image/avif,image/webp,image/png,image/jpeg" } });
         if (!imageResponse.ok) continue;
+        const declaredLength = Number(imageResponse.headers.get('content-length') || 0);
+        if (declaredLength > 8 * 1024 * 1024) continue;
         const contentType = (imageResponse.headers.get("content-type") || "").split(";")[0].toLowerCase();
         const extension = contentType === "image/png" ? "png" : contentType === "image/webp" ? "webp" : contentType === "image/avif" ? "avif" : contentType === "image/jpeg" ? "jpg" : "";
         if (!extension) continue;
