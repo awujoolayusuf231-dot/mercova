@@ -352,6 +352,9 @@ declare
   v_store_name text;
   v_instructions text;
   v_payment_contact text;
+  v_bank_name text;
+  v_account_name text;
+  v_account_number text;
   v_payment_methods text[];
   v_group_key text;
   v_previous_group_key text := null;
@@ -485,22 +488,23 @@ begin
         end if;
       end if;
 
-      select sps.payment_instructions, sps.payment_contact, sps.preferred_methods
-      into v_instructions, v_payment_contact, v_payment_methods
+      select sps.payment_instructions, sps.payment_contact, sps.bank_name, sps.account_name, sps.account_number, sps.preferred_methods
+      into v_instructions, v_payment_contact, v_bank_name, v_account_name, v_account_number, v_payment_methods
       from public.seller_payment_settings sps
       where sps.owner_id = v_product.owner_id and sps.is_enabled = true;
       if not found or length(trim(coalesce(v_instructions,''))) < 20 then
         raise exception 'A seller in your cart has not enabled payment instructions yet. Please contact the seller or try again later.' using errcode = '23514';
       end if;
-
       insert into public.orders (
         checkout_id, buyer_id, seller_id, seller_store_id, seller_store_name_snapshot,
         currency, shipping_address, buyer_note, payment_instructions_snapshot,
-        payment_contact_snapshot, payment_methods_snapshot
+        payment_contact_snapshot, payment_methods_snapshot, payment_bank_name_snapshot,
+        payment_account_name_snapshot, payment_account_number_snapshot
       ) values (
         p_checkout_id, v_buyer, v_product.owner_id, v_store_id, coalesce(v_store_name,'Mercova'),
         upper(trim(v_product.currency)), p_shipping_address, nullif(trim(coalesce(p_buyer_note,'')),''),
-        v_instructions, v_payment_contact, v_payment_methods
+        v_instructions, v_payment_contact, v_payment_methods, v_bank_name,
+        v_account_name, v_account_number
       ) returning id, order_number into v_order_id, v_order_number;
 
       v_group_subtotal := 0;
@@ -550,5 +554,4 @@ begin
 
   return jsonb_build_object('orders', v_result, 'reused', false);
 end;
-$function$
-
+$function$;
