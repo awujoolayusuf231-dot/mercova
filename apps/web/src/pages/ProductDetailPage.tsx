@@ -67,7 +67,7 @@ export default function ProductDetailPage() {
   const selectedVariant = variants.find((variant) => variant.id === selectedVariantId) ?? null;
   const remoteImages = [product?.external_image_url, selectedVariant?.image_url].filter((url): url is string => Boolean(url && /^https:\/\//i.test(url)));
   const gallery = [...images.map((item) => ({ src: imageUrl(item.storage_path), alt: item.alt_text || product?.name || '' })), ...remoteImages.map((src) => ({ src, alt: product?.name || '' }))];
-  const available = !product || (product.stock_quantity === null || product.stock_quantity - product.reserved_quantity > 0) && (!selectedVariant || selectedVariant.stock_quantity === null || selectedVariant.stock_quantity > 0);
+  const available = !product || (product.stock_quantity === null || product.stock_quantity - product.reserved_quantity > 0) && (!variants.length || Boolean(selectedVariant && (selectedVariant.stock_quantity === null || selectedVariant.stock_quantity > 0)));
   async function messageSeller() {
     if (!product) return;
     const { data: auth } = await supabase.auth.getUser();
