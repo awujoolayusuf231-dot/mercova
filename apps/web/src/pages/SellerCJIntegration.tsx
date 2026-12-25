@@ -231,7 +231,6 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         status: 'draft',
         is_active: true,
         external_image_url: images[0] || item.image_url,
-        external_image_urls: images,
       }).select('id').single();
       if (productError || !product) throw productError ?? new Error('Mercova could not create this product draft.');
       productId = product.id;
