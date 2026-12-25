@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/share/product/:slug",
+      "destination": "/api/share/product/:slug"
+    },
+    {
       "source": "/admin",
       "destination": "/index.html"
     },
