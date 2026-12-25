@@ -14,7 +14,62 @@ const mercovaPwa = (): Plugin => ({
       icons: [{ src: '/mercova-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
       categories: ['shopping','business']
     };
-    const sw = `const CACHE='mercova-shell-v1';const SHELL=['/','/manifest.webmanifest','/mercova-icon.svg'];self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('mercova-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==self.location.origin||/\\/(rest|auth|functions)\\/v1\\//.test(u.pathname))return;if(r.mode==='navigate'){e.respondWith(fetch(r).then(res=>{if(res.ok){const copy=res.clone();caches.open(CACHE).then(c=>c.put('/',copy));}return res;}).catch(()=>caches.match('/')));return;}if(/\\.(?:js|css|svg|png|webp|woff2?)$/.test(u.pathname)){e.respondWith(caches.match(r).then(hit=>hit||fetch(r).then(res=>{if(res.ok){const copy=res.clone();caches.open(CACHE).then(c=>c.put(r,copy));}return res;})));}});`;
+    const sw = `
+const CACHE='mercova-shell-v1';
+const SHELL=['/','/manifest.webmanifest','/mercova-icon.svg'];
+const firebaseParams=new URL(self.location.href).searchParams;
+if(firebaseParams.get('apiKey')&&firebaseParams.get('projectId')&&firebaseParams.get('messagingSenderId')&&firebaseParams.get('appId')){
+  importScripts('https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js');
+  importScripts('https://www.gstatic.com/firebasejs/10.13.2/firebase-messaging-compat.js');
+  firebase.initializeApp({
+    apiKey:firebaseParams.get('apiKey'),
+    authDomain:firebaseParams.get('authDomain'),
+    projectId:firebaseParams.get('projectId'),
+    storageBucket:firebaseParams.get('storageBucket'),
+    messagingSenderId:firebaseParams.get('messagingSenderId'),
+    appId:firebaseParams.get('appId')
+  });
+  const messaging=firebase.messaging();
+  messaging.onBackgroundMessage(payload=>{
+    const title=payload.notification?.title||'Mercova update';
+    self.registration.showNotification(title,{
+      body:payload.notification?.body||'You have a new notification.',
+      icon:'/mercova-icon.svg',
+      data:{url:payload.data?.url||'/'},
+      tag:payload.data?.notificationId||'mercova-notification'
+    });
+  });
+}
+self.addEventListener('notificationclick',event=>{
+  event.notification.close();
+  const target=event.notification.data?.url||'/';
+  event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(windows=>{
+    for(const client of windows){if('focus'in client){client.navigate(target);return client.focus();}}
+    return clients.openWindow(target);
+  }));
+});
+self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
+self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('mercova-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',event=>{
+  const request=event.request;
+  if(request.method!=='GET')return;
+  const url=new URL(request.url);
+  if(url.origin!==self.location.origin||/\\/(rest|auth|functions)\\/v1\\//.test(url.pathname))return;
+  if(request.mode==='navigate'){
+    event.respondWith(fetch(request).then(response=>{
+      if(response.ok){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put('/',copy));}
+      return response;
+    }).catch(()=>caches.match('/')));
+    return;
+  }
+  if(/\\.(?:js|css|svg|png|webp|woff2?)$/.test(url.pathname)){
+    event.respondWith(caches.match(request).then(hit=>hit||fetch(request).then(response=>{
+      if(response.ok){const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(request,copy));}
+      return response;
+    })));
+  }
+});
+`;
     this.emitFile({ type: 'asset', fileName: 'mercova-icon.svg', source: icon });
     this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: JSON.stringify(manifest) });
     this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw });
