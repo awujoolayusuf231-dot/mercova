@@ -104,9 +104,6 @@ export default function CartPage() {
     }
     setBusy(true);
     const checkoutId = getCheckoutId(lines);
-    const variantNote = lines.filter((line) => line.variant_label).map((line) => line.product_id + ': ' + line.variant_label + ' × ' + line.quantity).join('\n');
-    const combinedBuyerNote = [buyerNote.trim(), variantNote ? 'Selected product options:\n' + variantNote : ''].filter(Boolean).join('\n\n');
-    if (combinedBuyerNote.length > 1000) { setError('Your note and selected product options exceed the order note limit. Shorten your note or reduce the number of variant lines.'); setBusy(false); return; }
     const checkoutPayload = {
       p_checkout_id: checkoutId,
       p_items: lines.map((line) => ({ product_id: line.product_id, quantity: line.quantity, variant_id: line.variant_id ?? null })),
@@ -119,7 +116,7 @@ export default function CartPage() {
         state: state.trim(),
         country: country.trim(),
       },
-      p_buyer_note: combinedBuyerNote || null,
+      p_buyer_note: buyerNote.trim() || null,
     };
     let checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
     if (checkoutResult.error?.code === '23505') {
