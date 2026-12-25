@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { addCartLine } from '../lib/cart';
 
 type Product = {
-  id: string; owner_id: string; owner_role: string; name: string; slug: string; description: string | null;
+  id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; description: string | null;
   short_description: string | null; price: number; compare_at_price: number | null; currency: string;
   stock_quantity: number | null; reserved_quantity: number; sku: string | null;
   categories: { name: string; slug: string } | null;
@@ -31,7 +31,7 @@ export default function ProductDetailPage() {
       setLoading(true);
       setError('');
       const { data, error: queryError } = await supabase.from('products')
-        .select('id,owner_id,owner_role,name,slug,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
+        .select('id,owner_id,owner_role,name,slug,external_image_url,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
         .eq('slug', slug).eq('status', 'published').eq('is_active', true).maybeSingle();
       if (!active) return;
       if (queryError) setError(queryError.message);
@@ -72,7 +72,7 @@ export default function ProductDetailPage() {
       <main className="mx-auto max-w-[1280px] px-4 py-8 sm:px-7 sm:py-12">
         <nav className="mb-6 text-[10px] font-semibold text-[#999]"><a href="/shop" className="hover:text-[#D71920]">Shop</a>{product.categories && <> / <a href={'/category/' + product.categories.slug} className="hover:text-[#D71920]">{product.categories.name}</a></>} / <span className="text-[#555]">{product.name}</span></nav>
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(340px,.9fr)] lg:gap-14">
-          <section><div className="aspect-[1/1] overflow-hidden rounded-[1.8rem] bg-[#f1f1f1]">{images.length ? <img src={imageUrl(images[activeImage]?.storage_path ?? images[0].storage_path)} alt={images[activeImage]?.alt_text || product.name} className="h-full w-full object-contain" /> : <div className="grid h-full place-items-center text-sm text-[#aaa]">No product image</div>}</div>{images.length > 1 && <div className="mt-3 grid grid-cols-5 gap-2">{images.map((item,index)=><button type="button" key={item.storage_path} onClick={()=>setActiveImage(index)} className={'aspect-square overflow-hidden rounded-xl border-2 '+(index===activeImage?'border-[#D71920]':'border-transparent')}><img src={imageUrl(item.storage_path)} alt={item.alt_text || product.name} className="h-full w-full object-cover"/></button>)}</div>}</section>
+          <section><div className="aspect-[1/1] overflow-hidden rounded-[1.8rem] bg-[#f1f1f1]">{images.length ? <img src={imageUrl(images[activeImage]?.storage_path ?? images[0].storage_path)} alt={images[activeImage]?.alt_text || product.name} className="h-full w-full object-contain" /> : product.external_image_url ? <img src={product.external_image_url} alt={product.name} referrerPolicy="no-referrer" className="h-full w-full object-contain" /> : <div className="grid h-full place-items-center text-sm text-[#aaa]">No product image</div>}</div>{images.length > 1 && <div className="mt-3 grid grid-cols-5 gap-2">{images.map((item,index)=><button type="button" key={item.storage_path} onClick={()=>setActiveImage(index)} className={'aspect-square overflow-hidden rounded-xl border-2 '+(index===activeImage?'border-[#D71920]':'border-transparent')}><img src={imageUrl(item.storage_path)} alt={item.alt_text || product.name} className="h-full w-full object-cover"/></button>)}</div>}</section>
           <section className="lg:sticky lg:top-28 lg:self-start">
             <p className="text-[9px] font-extrabold tracking-[.2em] text-[#D71920]">{product.categories?.name || 'MERCOVA MARKETPLACE'}</p>
             <h1 className="mt-3 text-3xl font-black leading-[1.05] tracking-[-.055em] sm:text-5xl">{product.name}</h1>

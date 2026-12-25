@@ -24,6 +24,8 @@ type SavedItem = {
   variant_data: unknown[];
   imported_at: string;
 };
+type Category = { id: string; name: string };
+type ExchangeRate = { rate: number; rateDate: string; fetchedAt: string; stale: boolean; autoUpdatedProducts: number };
 
 type ConnectionStatus = {
   connected: boolean;
@@ -40,11 +42,12 @@ async function invokeSupplier<T>(body: Record<string, unknown>): Promise<T> {
   return data as T;
 }
 
+const money = (value: number) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(value);
 const usd = (value: number | null) => value === null
   ? 'Price unavailable'
   : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(value);
 
-export default function SellerCJIntegration() {
+export default function SellerCJIntegration({ ownerRole, onProductCreated }: { ownerRole: 'vendor' | 'supplier'; onProductCreated?: () => void }) {
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
@@ -57,6 +60,14 @@ export default function SellerCJIntegration() {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [exchangeRate, setExchangeRate] = useState<ExchangeRate | null>(null);
+  const [fxError, setFxError] = useState('');
+  const [publishingItemId, setPublishingItemId] = useState<string | null>(null);
+  const [listingCategoryId, setListingCategoryId] = useState('');
+  const [marginPercent, setMarginPercent] = useState('30');
+  const [autoUpdatePrice, setAutoUpdatePrice] = useState(true);
+  const [manualSellingPrice, setManualSellingPrice] = useState('');
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -70,6 +81,16 @@ export default function SellerCJIntegration() {
       setAccountId(status.connection?.provider_account_id ?? null);
       setConnectedAt(status.connection?.connected_at ?? null);
       setSaved(catalogue.items ?? []);
+      const { data: categoryRows, error: categoryError } = await supabase.from('categories').select('id,name').eq('is_active', true).order('sort_order');
+      if (categoryError) setError(categoryError.message);
+      else setCategories((categoryRows ?? []) as Category[]);
+      try {
+        const fx = await invokeSupplier<{ exchangeRate: ExchangeRate }>({ action: 'exchange_rate' });
+        setExchangeRate(fx.exchangeRate);
+        setFxError(fx.exchangeRate.stale ? 'The exchange-rate provider is unavailable. Using the last saved rate.' : '');
+      } catch (fxCaught) {
+        setFxError(fxCaught instanceof Error ? fxCaught.message : 'Exchange rate is temporarily unavailable.');
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not load supplier integration.');
     } finally {
@@ -128,6 +149,74 @@ export default function SellerCJIntegration() {
       setSaved(result.items ?? []);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not import this CJ product.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function estimatedSellingPrice(item: SavedItem) {
+    if (!exchangeRate || !item.source_price) return 0;
+    const margin = Math.max(0, Number(marginPercent) || 0);
+    return Math.ceil((Number(item.source_price) * exchangeRate.rate * (1 + margin / 100)) / 10) * 10;
+  }
+
+  async function createMercovaListing(item: SavedItem) {
+    setError('');
+    setNotice('');
+    const margin = Number(marginPercent);
+    const price = autoUpdatePrice ? estimatedSellingPrice(item) : Number(manualSellingPrice);
+    if (!listingCategoryId) { setError('Choose a Mercova category for this product.'); return; }
+    if (!item.source_price || Number(item.source_price) <= 0) { setError('CJ did not provide a valid supplier price for this product.'); return; }
+    if (!exchangeRate || !Number.isFinite(exchangeRate.rate) || exchangeRate.rate <= 0) { setError('A current USD/NGN exchange rate is required before creating this listing.'); return; }
+    if (!Number.isFinite(margin) || margin < 0 || margin > 1000) { setError('Enter a profit margin between 0 and 1000 percent.'); return; }
+    if (!Number.isFinite(price) || price <= 0) { setError('Enter a valid selling price.'); return; }
+    setBusy(true);
+    let productId = '';
+    try {
+      const slugBase = item.title.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 70) || 'cj-product';
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError || !authData.user) throw new Error('Your seller session has expired. Please sign in again.');
+      const { data: product, error: productError } = await supabase.from('products').insert({
+        owner_id: authData.user.id,
+        created_by: authData.user.id,
+        owner_role: ownerRole,
+        category_id: listingCategoryId,
+        name: item.title,
+        slug: slugBase + '-' + crypto.randomUUID().slice(0, 8),
+        sku: item.external_sku || null,
+        short_description: 'Imported from CJdropshipping. Review product details, variants and delivery information before submitting for publication.',
+        description: '',
+        price,
+        currency: 'NGN',
+        stock_quantity: null,
+        status: 'draft',
+        is_active: true,
+        external_image_url: item.image_url,
+      }).select('id').single();
+      if (productError || !product) throw productError ?? new Error('Mercova could not create this product draft.');
+      productId = product.id;
+      const { error: sourceError } = await supabase.from('vendor_product_sources').insert({
+        product_id: productId,
+        owner_id: authData.user.id,
+        provider: 'cjdropshipping',
+        catalogue_item_id: item.id,
+        external_product_id: item.external_product_id,
+        source_price: item.source_price,
+        source_currency: item.source_currency || 'USD',
+        exchange_rate: exchangeRate.rate,
+        exchange_rate_updated_at: exchangeRate.fetchedAt,
+        margin_percent: margin,
+        auto_update_price: autoUpdatePrice,
+        variant_data: item.variant_data ?? [],
+      });
+      if (sourceError) throw sourceError;
+      setNotice(item.title + ' has been added to My Products as a draft. Edit the listing and submit it for Mercova review when ready.');
+      setPublishingItemId(null);
+      setManualSellingPrice('');
+      onProductCreated?.();
+    } catch (caught) {
+      if (productId) await supabase.from('products').delete().eq('id', productId);
+      setError(caught instanceof Error ? caught.message : 'Could not create the Mercova product listing.');
     } finally {
       setBusy(false);
     }
@@ -208,6 +297,7 @@ export default function SellerCJIntegration() {
           <section className="rounded-2xl border border-black/[.06] bg-white p-5 shadow-sm sm:p-7">
             <p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">SUPPLIER PRODUCT SEARCH</p>
             <h3 className="mt-2 text-xl font-black">Find products on CJ</h3>
+            <div className="mt-4 rounded-xl bg-[#f8f8f8] p-4"><p className="text-xs font-extrabold">Daily USD → NGN reference rate</p>{exchangeRate ? <p className="mt-1 text-sm font-black">₦{Number(exchangeRate.rate).toLocaleString('en-NG',{maximumFractionDigits:2})} per $1</p> : <p className="mt-1 text-xs text-[#777]">Loading exchange rate…</p>}<p className="mt-1 text-[10px] text-[#888]">{exchangeRate ? 'Rate date: ' + exchangeRate.rateDate + ' · Updated: ' + new Date(exchangeRate.fetchedAt).toLocaleString() + ' · ' + exchangeRate.autoUpdatedProducts + ' automatic product price(s) recalculated.' : 'The rate is refreshed at most once per day when this workspace is opened.'}</p>{fxError && <p className="mt-2 text-[10px] text-amber-800">{fxError}</p>}</div>
             <form onSubmit={search} className="mt-5 flex flex-col gap-3 sm:flex-row">
               <input value={keyword} onChange={(event) => setKeyword(event.target.value)} maxLength={200} placeholder="Search by product name or SKU" className="min-w-0 flex-1 rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:border-[#D71920]" />
               <button disabled={searching || keyword.trim().length < 2} type="submit" className="rounded-full bg-[#D71920] px-6 py-3 text-xs font-extrabold text-white disabled:opacity-50">{searching ? 'Searching…' : 'Search CJ'}</button>
@@ -225,13 +315,27 @@ export default function SellerCJIntegration() {
 
       <section className="rounded-2xl border border-black/[.06] bg-white p-5 shadow-sm sm:p-7">
         <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">PRIVATE SOURCING LIBRARY</p><h3 className="mt-2 text-xl font-black">Saved supplier products</h3><p className="mt-1 text-xs text-[#777]">Only you can see these imported product and variant records.</p></div><span className="rounded-full bg-[#f5f5f5] px-3 py-2 text-[10px] font-extrabold text-[#555]">{saved.length} saved</span></div>
-        {saved.length === 0 ? <div className="mt-5 rounded-xl bg-[#f8f8f8] px-5 py-8 text-center text-xs text-[#888]">Your private CJ sourcing library is empty. Search and save a supplier product to begin.</div> : <div className="mt-5 space-y-3">{saved.map((item) => <article key={item.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-black/[.06] p-3">
-          {item.image_url ? <img src={item.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-16 w-16 rounded-lg bg-[#f5f5f5] object-contain" /> : <div className="grid h-16 w-16 place-items-center rounded-lg bg-[#f5f5f5] text-[9px] text-[#aaa]">No image</div>}
-          <div className="min-w-[160px] flex-1"><p className="text-xs font-extrabold">{item.title}</p><p className="mt-1 text-[10px] text-[#888]">CJ ID: {item.external_product_id} · SKU: {item.external_sku || '—'}</p><p className="mt-1 text-[10px] text-[#888]">{item.variant_data?.length ?? 0} variant record(s) · {usd(item.source_price)}</p></div>
-          <button disabled={busy} type="button" onClick={() => void removeItem(item)} className="rounded-full border border-black/10 px-4 py-2 text-[10px] font-bold text-[#777] disabled:opacity-50">Remove</button>
+        {saved.length === 0 ? <div className="mt-5 rounded-xl bg-[#f8f8f8] px-5 py-8 text-center text-xs text-[#888]">Your private CJ sourcing library is empty. Search and save a supplier product to begin.</div> : <div className="mt-5 space-y-3">{saved.map((item) => <article key={item.id} className="rounded-xl border border-black/[.06] p-3">
+          <div className="flex flex-wrap items-center gap-4">
+            {item.image_url ? <img src={item.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-16 w-16 rounded-lg bg-[#f5f5f5] object-contain" /> : <div className="grid h-16 w-16 place-items-center rounded-lg bg-[#f5f5f5] text-[9px] text-[#aaa]">No image</div>}
+            <div className="min-w-[160px] flex-1"><p className="text-xs font-extrabold">{item.title}</p><p className="mt-1 text-[10px] text-[#888]">CJ ID: {item.external_product_id} · SKU: {item.external_sku || '—'}</p><p className="mt-1 text-[10px] text-[#888]">{item.variant_data?.length ?? 0} variant record(s) · {usd(item.source_price)}</p></div>
+            <div className="flex flex-wrap gap-2"><button disabled={busy || !exchangeRate || !item.source_price} type="button" onClick={() => { setPublishingItemId(publishingItemId === item.id ? null : item.id); setListingCategoryId(categories[0]?.id ?? ''); setMarginPercent('30'); setAutoUpdatePrice(true); setManualSellingPrice(''); }} className="rounded-full bg-[#D71920] px-4 py-2 text-[10px] font-extrabold text-white disabled:opacity-50">{publishingItemId === item.id ? 'Close listing form' : 'Add to My Products'}</button><button disabled={busy} type="button" onClick={() => void removeItem(item)} className="rounded-full border border-black/10 px-4 py-2 text-[10px] font-bold text-[#777] disabled:opacity-50">Remove</button></div>
+          </div>
+          {publishingItemId === item.id && <div className="mt-4 rounded-xl bg-[#fafafa] p-4">
+            <p className="text-xs font-extrabold">Create Mercova product draft</p>
+            <p className="mt-1 text-[10px] text-[#777]">This creates a private draft in My Products. It will not appear publicly until you submit it and Mercova approves it.</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="text-[10px] font-bold">Mercova category<select value={listingCategoryId} onChange={(e) => setListingCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs"><option value="">Choose category</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+              <label className="text-[10px] font-bold">Profit margin (%)<input type="number" min="0" max="1000" step="0.5" value={marginPercent} onChange={(e) => setMarginPercent(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" /></label>
+              <label className="flex items-center gap-2 text-[10px] font-semibold sm:col-span-2"><input type="checkbox" checked={autoUpdatePrice} onChange={(e) => setAutoUpdatePrice(e.target.checked)} />Automatically recalculate the selling price when the daily USD/NGN rate refreshes</label>
+              {!autoUpdatePrice && <label className="text-[10px] font-bold sm:col-span-2">Your selling price (₦)<input type="number" min="1" step="1" value={manualSellingPrice} onChange={(e) => setManualSellingPrice(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="Enter your selling price" /></label>}
+              <div className="rounded-lg bg-white p-3 sm:col-span-2"><p className="text-[10px] text-[#777]">Supplier cost: {usd(item.source_price)} · Exchange rate: {exchangeRate ? '₦' + exchangeRate.rate.toFixed(2) + ' / USD' : 'Unavailable'}</p><p className="mt-1 text-sm font-black">Estimated selling price: {autoUpdatePrice ? money(estimatedSellingPrice(item)) : (manualSellingPrice ? money(Number(manualSellingPrice)) : 'Enter a price')}</p></div>
+            </div>
+            <button disabled={busy || !listingCategoryId || !exchangeRate} type="button" onClick={() => void createMercovaListing(item)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Creating draft…' : 'Create draft in My Products'}</button>
+          </div>}
         </article>)}</div>}
       </section>
-      <p className="rounded-xl bg-amber-50 p-4 text-[10px] leading-5 text-amber-900">Important: saving a CJ product does not publish it, change your public listings, reserve supplier stock, place an order or charge your CJ balance. Imported records remain private until the next controlled listing and pricing stage.</p>
+      <p className="rounded-xl bg-amber-50 p-4 text-[10px] leading-5 text-amber-900">CJ products first enter your private sourcing library. Use Add to My Products to create a draft, configure its selling price and margin, then submit it for review. Public listings appear only after Mercova approval. Daily FX refreshes recalculate products where automatic pricing is enabled.</p>
     </div>
   );
 }

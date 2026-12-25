@@ -4,7 +4,7 @@ import { addCartLine } from '../lib/cart';
 
 type Category = { id: string; name: string; slug: string; image_url: string | null; description?: string | null };
 type Product = {
-  id: string; name: string; slug: string; short_description: string | null; price: number;
+  id: string; name: string; slug: string; short_description: string | null; external_image_url: string | null; price: number;
   compare_at_price: number | null; currency: string; stock_quantity: number | null; reserved_quantity: number;
   owner_id: string; owner_role: string; category_id: string | null;
   categories: { name: string; slug: string } | null;
@@ -21,7 +21,7 @@ function formatPrice(amount: number, currency: string) {
 }
 function imageFor(product: Product) {
   const image = [...(product.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order)[0];
-  return image ? supabase.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl : fallbackImage;
+  return image ? supabase.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl : product.external_image_url || fallbackImage;
 }
 
 export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explore' | 'category' }) {
@@ -63,7 +63,7 @@ export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explor
     const searchTerm = search.trim();
     const timer = window.setTimeout(() => {
       let query = supabase.from('products')
-        .select('id,name,slug,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,owner_id,owner_role,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' })
+        .select('id,name,slug,short_description,external_image_url,price,compare_at_price,currency,stock_quantity,reserved_quantity,owner_id,owner_role,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order)', { count: 'exact' })
         .eq('status', 'published').eq('is_active', true)
         .order('published_at', { ascending: false })
         .range(0, PAGE_SIZE - 1);

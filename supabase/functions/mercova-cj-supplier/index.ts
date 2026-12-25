@@ -150,6 +150,65 @@ async function accessToken(admin: ReturnType<typeof createClient>, connection: C
   return data.accessToken;
 }
 
+
+async function refreshExchangeRate(admin: ReturnType<typeof createClient>, ownerId: string): Promise<Json> {
+  const { data: cached, error: cachedError } = await admin.from("supplier_exchange_rates")
+    .select("base_currency,quote_currency,rate,rate_date,provider,fetched_at")
+    .eq("base_currency", "USD").eq("quote_currency", "NGN").maybeSingle();
+  if (cachedError) throw new Error("Could not read the saved USD/NGN exchange rate.");
+
+  const today = new Date().toISOString().slice(0, 10);
+  let rate = Number(cached?.rate ?? 0);
+  let rateDate = typeof cached?.rate_date === "string" ? cached.rate_date : "";
+  let fetchedAt = typeof cached?.fetched_at === "string" ? cached.fetched_at : "";
+  let stale = false;
+
+  if (!cached || rateDate < today) {
+    try {
+      const response = await fetch("https://open.er-api.com/v6/latest/USD", { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("Exchange-rate provider returned HTTP " + response.status + ".");
+      const payload = asRecord(await response.json());
+      const rates = asRecord(payload.rates);
+      const freshRate = Number(rates.NGN);
+      if (payload.result !== "success" || !Number.isFinite(freshRate) || freshRate <= 0) {
+        throw new Error("Exchange-rate provider returned an invalid USD/NGN rate.");
+      }
+      rate = freshRate;
+      rateDate = today;
+      fetchedAt = new Date().toISOString();
+      const { error } = await admin.from("supplier_exchange_rates").upsert({
+        base_currency: "USD", quote_currency: "NGN", rate, rate_date: rateDate,
+        provider: "open.er-api.com", fetched_at: fetchedAt,
+      }, { onConflict: "base_currency,quote_currency" });
+      if (error) throw new Error("The latest exchange rate could not be saved.");
+    } catch (error) {
+      if (!cached || !Number.isFinite(rate) || rate <= 0) throw error;
+      stale = true;
+    }
+  }
+
+  const { data: sources, error: sourceError } = await admin.from("vendor_product_sources")
+    .select("id,product_id,source_price,margin_percent")
+    .eq("owner_id", ownerId).eq("auto_update_price", true);
+  if (sourceError) throw new Error("The rate was loaded, but supplier products could not be updated.");
+
+  for (const source of sources ?? []) {
+    const sourcePrice = Number(source.source_price);
+    const margin = Number(source.margin_percent);
+    if (!Number.isFinite(sourcePrice) || sourcePrice < 0 || !Number.isFinite(margin) || margin < 0) continue;
+    const sellingPrice = Math.ceil((sourcePrice * rate * (1 + margin / 100)) / 10) * 10;
+    const { error: productError } = await admin.from("products").update({ price: sellingPrice })
+      .eq("id", source.product_id).eq("owner_id", ownerId);
+    if (productError) throw new Error("The exchange rate was saved, but a supplier product price could not be updated.");
+    const { error: sourceUpdateError } = await admin.from("vendor_product_sources").update({
+      exchange_rate: rate, exchange_rate_updated_at: fetchedAt,
+    }).eq("id", source.id).eq("owner_id", ownerId);
+    if (sourceUpdateError) throw new Error("A supplier product price was updated, but its rate history could not be saved.");
+  }
+
+  return { baseCurrency: "USD", quoteCurrency: "NGN", rate, rateDate, fetchedAt, stale, autoUpdatedProducts: sources?.length ?? 0 };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return response({ error: "Method not allowed." }, 405);
@@ -168,7 +227,7 @@ Deno.serve(async (req: Request) => {
     const ownerId = authData.user.id;
     const input = asRecord(await req.json());
     const action = typeof input.action === "string" ? input.action : "";
-    await requireSeller(admin, ownerId, ["connect", "search", "import"].includes(action));
+    await requireSeller(admin, ownerId, ["connect", "search", "import", "exchange_rate"].includes(action));
 
     if (action === "connect") {
       const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
@@ -202,6 +261,11 @@ Deno.serve(async (req: Request) => {
       const { count } = await admin.from("vendor_supplier_catalogue_items").select("id", { count: "exact", head: true })
         .eq("owner_id", ownerId).eq("provider", "cjdropshipping");
       return response({ connected: Boolean(data), connection: data ?? null, savedCount: count ?? 0 });
+    }
+
+    if (action === "exchange_rate") {
+      const exchangeRate = await refreshExchangeRate(admin, ownerId);
+      return response({ exchangeRate });
     }
 
     if (action === "disconnect") {
