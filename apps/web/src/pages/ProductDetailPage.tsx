@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { addCartLine } from '../lib/cart';
 import AuthDialog from '../components/AuthDialog';
 
-type Variant = { id: string; variant_label: string; option_values: Record<string, string>; price: number | null; stock_quantity: number | null; image_url: string | null; is_active: boolean; sort_order: number };
+type Variant = { id: string; variant_label: string; option_values: Record<string, string>; sku: string | null; price: number | null; stock_quantity: number | null; image_url: string | null; is_active: boolean; sort_order: number };
 type Product = {
   id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; description: string | null;
   short_description: string | null; price: number; compare_at_price: number | null; currency: string;
@@ -47,7 +47,7 @@ export default function ProductDetailPage() {
         const [storeResult, ratingResult, variantResult] = await Promise.all([
           row.owner_role === 'platform' ? Promise.resolve({ data: null, error: null }) : supabase.from('seller_stores').select('store_name,slug').eq('owner_id', row.owner_id).eq('status', 'published').maybeSingle(),
           supabase.from('product_review_summaries').select('average_rating,review_count').eq('product_id', row.id).maybeSingle(),
-          supabase.from('product_variants').select('id,variant_label,option_values,price,stock_quantity,image_url,is_active,sort_order').eq('product_id', row.id).eq('is_active', true).order('sort_order', { ascending: true }),
+          supabase.from('product_variants').select('id,variant_label,option_values,sku,price,stock_quantity,image_url,is_active,sort_order').eq('product_id', row.id).eq('is_active', true).order('sort_order', { ascending: true }),
         ]);
         if (!active) return;
         setStore((storeResult.data as Store | null) ?? null);
@@ -64,7 +64,10 @@ export default function ProductDetailPage() {
 
   const images = [...(product?.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order);
   const imageUrl = (path: string) => supabase.storage.from('product-images').getPublicUrl(path).data.publicUrl;
-  const available = !product || product.stock_quantity === null || product.stock_quantity - product.reserved_quantity > 0;
+  const selectedVariant = variants.find((variant) => variant.id === selectedVariantId) ?? null;
+  const remoteImages = [product?.external_image_url, selectedVariant?.image_url].filter((url): url is string => Boolean(url && /^https:\/\//i.test(url)));
+  const gallery = [...images.map((item) => ({ src: imageUrl(item.storage_path), alt: item.alt_text || product?.name || '' })), ...remoteImages.map((src) => ({ src, alt: product?.name || '' }))];
+  const available = !product || (product.stock_quantity === null || product.stock_quantity - product.reserved_quantity > 0) && (!selectedVariant || selectedVariant.stock_quantity === null || selectedVariant.stock_quantity > 0);
   async function messageSeller() {
     if (!product) return;
     const { data: auth } = await supabase.auth.getUser();
