@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { addCartLine } from '../lib/cart';
+import AuthDialog from '../components/AuthDialog';
 
 type Product = {
   id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; description: string | null;
@@ -24,6 +25,8 @@ export default function ProductDetailPage() {
   const [activeImage, setActiveImage] = useState(0);
   const [message, setMessage] = useState('');
   const [rating, setRating] = useState<{ average_rating: number; review_count: number } | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [shareNotice, setShareNotice] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -55,6 +58,24 @@ export default function ProductDetailPage() {
   const images = [...(product?.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order);
   const imageUrl = (path: string) => supabase.storage.from('product-images').getPublicUrl(path).data.publicUrl;
   const available = !product || product.stock_quantity === null || product.stock_quantity - product.reserved_quantity > 0;
+  async function messageSeller() {
+    if (!product) return;
+    const { data: auth } = await supabase.auth.getUser();
+    if (!auth.user) { setAuthOpen(true); return; }
+    const { data, error: startError } = await supabase.rpc('start_product_conversation', { p_product_id: product.id });
+    if (startError || !data) { setMessage(startError?.message || 'We could not open a conversation. Please try again.'); return; }
+    window.location.assign('/messages?conversation=' + data);
+  }
+  async function shareProduct() {
+    if (!product) return;
+    const url = window.location.origin + '/share/product/' + encodeURIComponent(product.slug);
+    try {
+      if (navigator.share) await navigator.share({ title: product.name, text: product.short_description || 'Discover this product on Mercova.', url });
+      else { await navigator.clipboard.writeText(url); setShareNotice('Product link copied. Share it on WhatsApp, Instagram or anywhere you like.'); }
+    } catch (caught) {
+      if (caught instanceof Error && caught.name !== 'AbortError') setShareNotice('Could not open the share menu. Copy the product link from your browser address bar.');
+    }
+  }
   function addToBag(buyNow: boolean) {
     if (!product) return;
     addCartLine(product.id);
@@ -83,12 +104,14 @@ export default function ProductDetailPage() {
             <div className="mt-6 rounded-2xl border border-black/[.06] bg-[#fafafa] p-4"><p className="text-xs font-extrabold">{sellerLabel}</p>{store ? <a href={'/store/'+store.slug} className="mt-1 inline-flex text-xs font-bold text-[#D71920]">{store.store_name} · Visit store ↗</a> : <p className="mt-1 text-[10px] text-[#888]">{product.owner_role === 'platform' ? 'Official Mercova listing' : 'Verified marketplace supplier'}</p>}<p className="mt-3 text-[10px] text-[#888]">{available ? 'Available to order' : 'Currently out of stock'}</p></div>
             {message && <p role="status" className="mt-4 rounded-xl bg-green-50 p-3 text-xs font-bold text-green-800">{message}</p>}
             <div className="mt-6 grid gap-3 sm:grid-cols-2"><button type="button" onClick={()=>addToBag(false)} disabled={!available} className="rounded-full border border-[#D71920] px-6 py-4 text-xs font-extrabold text-[#D71920] disabled:opacity-40">Add to bag</button><button type="button" onClick={()=>addToBag(true)} disabled={!available} className="rounded-full bg-[#D71920] px-6 py-4 text-xs font-extrabold text-white disabled:bg-[#ddd]">Buy now</button></div>
+            <div className="mt-4 grid grid-cols-2 gap-2"><button type="button" onClick={() => void messageSeller()} className="rounded-full border border-black/10 px-4 py-3 text-[10px] font-extrabold hover:border-[#D71920] hover:text-[#D71920]">Message seller</button><button type="button" onClick={() => void shareProduct()} className="rounded-full border border-black/10 px-4 py-3 text-[10px] font-extrabold hover:border-[#D71920] hover:text-[#D71920]">Share product ↗</button></div>{shareNotice && <p role="status" className="mt-3 text-[10px] text-[#177245]">{shareNotice}</p>}
             <p className="mt-5 text-[10px] leading-5 text-[#aaa]">Your order is assigned to the product owner. Seller-specific payment instructions are shown securely at checkout.</p>
           </section>
         </div>
         {product.description && <section className="mt-14 max-w-3xl border-t border-black/[.06] pt-8"><h2 className="text-xl font-black">Product description</h2><p className="mt-4 whitespace-pre-line text-sm leading-8 text-[#666]">{product.description}</p></section>}
       </main>
       <footer className="border-t border-black/[.06] bg-[#f9f9f9] px-4 py-8 text-center text-[10px] text-[#999]">© {new Date().getFullYear()} Mercova. All rights reserved. · Powered by Mercova</footer>
+      {authOpen && <AuthDialog onClose={() => setAuthOpen(false)} />}
     </div>
   );
 }
