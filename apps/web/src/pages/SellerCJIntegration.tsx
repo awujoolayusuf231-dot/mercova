@@ -245,7 +245,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         status: 'draft',
         is_active: true,
         external_image_url: images[0] || item.image_url,
-        shipping_mode: 'separate',
+        shipping_mode: 'seller_arranged',
         shipping_fee: 0,
         shipping_country_code: null,
         shipping_method: 'CJ live international quote',
