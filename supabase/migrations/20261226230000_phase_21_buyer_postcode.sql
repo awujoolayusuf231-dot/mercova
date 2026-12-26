@@ -407,18 +407,6 @@ $function$
       v_previous_group_key := v_group_key;
     end if;
 
-    if coalesce(v_product.shipping_mode, 'seller_arranged') in ('included','separate') then
-      if length(trim(coalesce(p_shipping_address->>'postal_code',''))) = 0
-         or (p_shipping_address->>'postal_code') !~ '^[0-9[:space:][:punct:]]+$' then
-        raise exception 'Enter a valid delivery postcode containing only numbers, symbols and spaces for CJ shipping.' using errcode = '22023';
-      end if;
-      if v_destination_code is null or upper(trim(coalesce(v_product.shipping_country_code,''))) <> v_destination_code then
-        raise exception 'This CJ product is configured for a different delivery country. Choose a product that ships to your destination or contact the seller.' using errcode = '23514';
-      end if;
-      if v_product.shipping_quote_expires_at is null or v_product.shipping_quote_expires_at <= now() then
-        raise exception 'The seller shipping quote for a product in your cart has expired. Ask the seller to refresh its CJ shipping quote before ordering.' using errcode = '23514';
-      end if;
-    end if;
     if coalesce(v_product.shipping_mode, 'seller_arranged') = 'separate' and coalesce(v_product.shipping_fee,0) <= 0 then
       raise exception 'A separate shipping fee is missing for a product in your cart. Contact the seller before ordering.' using errcode = '23514';
     end if;
