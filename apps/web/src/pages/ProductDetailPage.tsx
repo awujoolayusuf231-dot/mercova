@@ -134,7 +134,7 @@ export default function ProductDetailPage() {
             {rating && <p className="mt-3 text-sm font-bold text-[#99651b]">★ {rating.average_rating.toFixed(1)} <span className="font-normal text-[#888]">· {rating.review_count} verified reviews</span></p>}
             <p className="mt-5 text-3xl font-black">{money(Number(selectedVariant?.price ?? product.price),product.currency)}</p>
             {product.shipping_mode === 'included' && <p className="mt-2 text-xs font-bold text-green-700">Nationwide delivery included</p>}
-            {product.shipping_mode === 'separate' && <p className="mt-2 text-xs font-semibold text-[#555]">Nationwide delivery fee {money(Number(product.shipping_fee), product.currency)} at checkout</p>}
+            {product.shipping_mode === 'separate' && <p className="mt-2 text-xs font-semibold text-[#555]">Nationwide delivery fee {money(Number(product.shipping_fee), product.currency)} per unit at checkout</p>}
             {product.shipping_mode !== 'seller_arranged' && product.shipping_quote_expires_at && new Date(product.shipping_quote_expires_at).getTime() <= Date.now() && <p className="mt-2 text-xs font-semibold text-amber-700">The seller's shipping estimate needs refreshing before checkout.</p>}
             {product.compare_at_price && product.compare_at_price > product.price && <p className="mt-1 text-xs text-[#999] line-through">{money(Number(product.compare_at_price),product.currency)}</p>}
             <p className="mt-5 text-sm leading-7 text-[#666]">{product.short_description || 'A product available from the Mercova marketplace.'}</p>
