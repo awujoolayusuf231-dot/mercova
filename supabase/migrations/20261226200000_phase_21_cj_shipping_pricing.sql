@@ -21,6 +21,7 @@ alter table public.vendor_product_sources
   add column if not exists shipping_method text,
   add column if not exists shipping_eta text,
   add column if not exists shipping_quotes jsonb not null default '[]'::jsonb,
+  add column if not exists shipping_postal_code text,
   add column if not exists shipping_quote_updated_at timestamptz,
   add column if not exists shipping_quote_expires_at timestamptz;
 
@@ -87,16 +88,18 @@ begin
   end if;
   if length(coalesce(p_buyer_note,'')) > 1000 then raise exception 'Your note is too long.' using errcode = '22023'; end if;
   v_destination_code := upper(coalesce(
-    nullif(trim(p_shipping_address->>'country_code'), ''),
     case lower(trim(coalesce(p_shipping_address->>'country','')))
       when 'nigeria' then 'NG' when 'ghana' then 'GH' when 'kenya' then 'KE'
       when 'united kingdom' then 'GB' when 'uk' then 'GB' when 'united states' then 'US'
       when 'usa' then 'US' when 'canada' then 'CA' when 'south africa' then 'ZA'
-      when 'australia' then 'AU' when 'india' then 'IN' when 'united arab emirates' then 'AE'
-      when 'uae' then 'AE' else null end,
+      when 'united arab emirates' then 'AE' else null end,
     case when length(trim(coalesce(p_shipping_address->>'country',''))) = 2
       then trim(p_shipping_address->>'country') else null end
   ));
+  if nullif(trim(p_shipping_address->>'country_code'),'') is not null
+     and upper(trim(p_shipping_address->>'country_code')) is distinct from v_destination_code then
+    raise exception 'The selected delivery country does not match its country code.' using errcode = '22023';
+  end if;
 
   select jsonb_agg(jsonb_build_object(
     'id', o.id, 'order_number', o.order_number, 'seller_id', o.seller_id,
