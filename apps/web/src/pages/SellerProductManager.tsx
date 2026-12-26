@@ -39,6 +39,9 @@ export default function SellerProductManager({ ownerId, onChanged }: {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [refreshingShipping, setRefreshingShipping] = useState(false);
+  const [shippingMode, setShippingMode] = useState<'included' | 'separate'>('separate');
+  const [shippingCountryCode, setShippingCountryCode] = useState('NG');
+  const [shippingPostalCode, setShippingPostalCode] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState<ProductRow | null>(null);
@@ -99,6 +102,9 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setExternalImage(item.external_image_url ?? '');
     setMargin(String(source?.margin_percent ?? 30));
     setAutoPrice(Boolean(source?.auto_update_price));
+    setShippingMode(source?.shipping_mode === 'included' ? 'included' : 'separate');
+    setShippingCountryCode(source?.shipping_country_code || 'NG');
+    setShippingPostalCode(source?.shipping_postal_code || '');
     setNewPhotos([]);
     setError('');
     setNotice('');
@@ -107,8 +113,12 @@ export default function SellerProductManager({ ownerId, onChanged }: {
   async function refreshCJShippingQuote() {
     if (!editing) return;
     const source = editing.vendor_product_sources?.[0];
-    if (!source?.catalogue_item_id || !source.shipping_country_code) {
-      setError('This listing has no saved CJ catalogue link or destination country. Re-import it from the CJ supplier workspace to enable quote refresh.');
+    if (!source?.catalogue_item_id) {
+      setError('This listing has no saved CJ catalogue link. Re-import it from the CJ supplier workspace to enable shipping quotes.');
+      return;
+    }
+    if (!shippingPostalCode.trim()) {
+      setError('Enter the destination postcode before refreshing the CJ shipping quote.');
       return;
     }
     setRefreshingShipping(true);
@@ -119,8 +129,8 @@ export default function SellerProductManager({ ownerId, onChanged }: {
         body: {
           action: 'quote_product_shipping',
           catalogueItemId: source.catalogue_item_id,
-          destinationCountryCode: source.shipping_country_code,
-          postalCode: source.shipping_postal_code || '',
+          destinationCountryCode: shippingCountryCode,
+          postalCode: shippingPostalCode.trim(),
         },
       });
       if (invokeError) throw new Error(invokeError.message || 'CJ shipping quote service is unavailable.');
@@ -133,23 +143,23 @@ export default function SellerProductManager({ ownerId, onChanged }: {
       if (!Number.isFinite(Number(quote.shippingCostUSD)) || Number(quote.shippingCostUSD) <= 0 || !quote.expiresAt) {
         throw new Error('CJ did not return a valid shipping quote.');
       }
-      const shippingFee = source.shipping_mode === 'separate'
+      const shippingFee = shippingMode === 'separate'
         ? Math.ceil((Number(quote.shippingCostUSD) * Number(source.exchange_rate)) / 10) * 10 : 0;
-      const minimumManualPrice = (Number(source.source_price) + (source.shipping_mode === 'included' ? Number(quote.shippingCostUSD) : 0)) * Number(source.exchange_rate);
-      if (!source.auto_update_price && source.shipping_mode === 'included' && Number(editing.price) < minimumManualPrice) {
+      const minimumManualPrice = (Number(source.source_price) + (shippingMode === 'included' ? Number(quote.shippingCostUSD) : 0)) * Number(source.exchange_rate);
+      if (!source.auto_update_price && shippingMode === 'included' && Number(editing.price) < minimumManualPrice) {
         throw new Error('The refreshed included-shipping quote is higher than this manual selling price. Increase the product price, then refresh shipping again.');
       }
       const nextPrice = source.auto_update_price
-        ? Math.ceil(((Number(source.source_price) + (source.shipping_mode === 'included' ? Number(quote.shippingCostUSD) : 0)) * Number(source.exchange_rate) * (1 + Number(source.margin_percent) / 100)) / 10) * 10
+        ? Math.ceil(((Number(source.source_price) + (shippingMode === 'included' ? Number(quote.shippingCostUSD) : 0)) * Number(source.exchange_rate) * (1 + Number(source.margin_percent) / 100)) / 10) * 10
         : editing.price;
       const { error: productError } = await supabase.from('products').update({
-        price: nextPrice, shipping_fee: shippingFee, shipping_method: quote.logisticName,
+        price: nextPrice, shipping_mode: shippingMode, shipping_fee: shippingFee, shipping_country_code: shippingCountryCode, shipping_method: quote.logisticName,
         shipping_eta: quote.shippingEta || null, shipping_quote_updated_at: quote.quotedAt,
         shipping_quote_expires_at: quote.expiresAt,
       }).eq('id', editing.id).eq('owner_id', ownerId);
       if (productError) throw new Error('The CJ quote was calculated, but the product shipping details could not be updated: ' + productError.message);
       const { error: sourceError } = await supabase.from('vendor_product_sources').update({
-        shipping_cost_usd: quote.shippingCostUSD, shipping_method: quote.logisticName,
+        shipping_mode: shippingMode, shipping_cost_usd: quote.shippingCostUSD, shipping_country_code: shippingCountryCode, shipping_method: quote.logisticName,
         shipping_eta: quote.shippingEta || null, shipping_quotes: quote.variantQuotes ?? [],
         shipping_postal_code: quote.postalCode || source.shipping_postal_code,
         shipping_quote_updated_at: quote.quotedAt, shipping_quote_expires_at: quote.expiresAt,
@@ -298,7 +308,12 @@ export default function SellerProductManager({ ownerId, onChanged }: {
           <label className="text-xs font-bold md:col-span-2">Short description<input value={shortDescription} onChange={(e) => setShortDescription(e.target.value)} maxLength={220} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label>
           <label className="text-xs font-bold md:col-span-2">Full description<textarea rows={5} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={5000} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label>
           <label className="text-xs font-bold md:col-span-2">External product image URL<input type="url" value={externalImage} onChange={(e) => setExternalImage(e.target.value)} placeholder="CJ image URL (optional)" className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label>
-          {editing.vendor_product_sources?.[0] && <div className="rounded-xl bg-[#f8f8f8] p-4 md:col-span-2"><p className="text-xs font-extrabold">CJ supplier pricing</p><p className="mt-2 text-[11px] text-[#666]">Supplier cost: {Number(editing.vendor_product_sources[0].source_price).toFixed(2)} {editing.vendor_product_sources[0].source_currency} · Rate: ₦{Number(editing.vendor_product_sources[0].exchange_rate).toFixed(2)} per USD · Updated {new Date(editing.vendor_product_sources[0].exchange_rate_updated_at).toLocaleString()}</p><label className="mt-3 block text-xs font-bold">Profit margin (%)<input type="number" min="0" max="1000" step="0.5" value={margin} onChange={(e) => setMargin(e.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label><label className="mt-3 flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={autoPrice} onChange={(e) => setAutoPrice(e.target.checked)} />Automatically recalculate selling price when the daily exchange rate refreshes</label><p className="mt-2 text-[10px] text-[#888]">Turn this off to keep your own manual selling price. Daily updates are applied when the seller supplier workspace refreshes its rate.</p><p className="mt-2 text-[10px] text-[#666]">Shipping: {editing.vendor_product_sources[0].shipping_mode === 'included' ? 'Included in product price' : editing.vendor_product_sources[0].shipping_mode === 'separate' ? 'Charged separately at checkout' : 'Seller arranged'} · Quote expires {editing.vendor_product_sources[0].shipping_quote_expires_at ? new Date(editing.vendor_product_sources[0].shipping_quote_expires_at).toLocaleString() : 'not available'}</p><button type="button" disabled={refreshingShipping || busy || !editing.vendor_product_sources[0].catalogue_item_id} onClick={() => void refreshCJShippingQuote()} className="mt-3 rounded-full border border-[#D71920] px-4 py-2 text-[10px] font-extrabold text-[#D71920] disabled:opacity-50">{refreshingShipping ? 'Refreshing CJ shipping…' : 'Refresh CJ shipping quote'}</button><p className="mt-2 text-[10px] text-[#666]">Shipping: {editing.vendor_product_sources[0].shipping_mode === 'included' ? 'Included in product price' : editing.vendor_product_sources[0].shipping_mode === 'separate' ? 'Charged separately at checkout' : 'Seller arranged'} · {Number(editing.vendor_product_sources[0].shipping_cost_usd ?? 0).toFixed(2)} USD allowance</p><p className="mt-2 text-xs font-bold">Estimated price: {money(Math.ceil(((Number(editing.vendor_product_sources[0].source_price) + (editing.vendor_product_sources[0].shipping_mode === 'included' ? Number(editing.vendor_product_sources[0].shipping_cost_usd ?? 0) : 0)) * Number(editing.vendor_product_sources[0].exchange_rate) * (1 + (Number(margin) || 0) / 100)) / 10) * 10)}</p></div>}
+          {editing.vendor_product_sources?.[0] && <div className="rounded-xl bg-[#f8f8f8] p-4 md:col-span-2"><p className="text-xs font-extrabold">CJ supplier pricing</p><p className="mt-2 text-[11px] text-[#666]">Supplier cost: {Number(editing.vendor_product_sources[0].source_price).toFixed(2)} {editing.vendor_product_sources[0].source_currency} · Rate: ₦{Number(editing.vendor_product_sources[0].exchange_rate).toFixed(2)} per USD · Updated {new Date(editing.vendor_product_sources[0].exchange_rate_updated_at).toLocaleString()}</p><label className="mt-3 block text-xs font-bold">Profit margin (%)<input type="number" min="0" max="1000" step="0.5" value={margin} onChange={(e) => setMargin(e.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label><label className="mt-3 flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={autoPrice} onChange={(e) => setAutoPrice(e.target.checked)} />Automatically recalculate selling price when the daily exchange rate refreshes</label><p className="mt-2 text-[10px] text-[#888]">Turn this off to keep your own manual selling price. Daily updates are applied when the seller supplier workspace refreshes its rate.</p><p className="mt-2 text-[10px] text-[#666]">Shipping: {editing.vendor_product_sources[0].shipping_mode === 'included' ? 'Included in product price' : editing.vendor_product_sources[0].shipping_mode === 'separate' ? 'Charged separately at checkout' : 'Seller arranged'} · Quote expires {editing.vendor_product_sources[0].shipping_quote_expires_at ? new Date(editing.vendor_product_sources[0].shipping_quote_expires_at).toLocaleString() : 'not available'}</p><button type="button" disabled={refreshingShipping || busy || !editing.vendor_product_sources[0].catalogue_item_id} onClick={() => void refreshCJShippingQuote()} className="mt-3 rounded-full border border-[#D71920] px-4 py-2 text-[10px] font-extrabold text-[#D71920] disabled:opacity-50">{refreshingShipping ? 'Refreshing CJ shipping…' : 'Refresh CJ shipping quote'}</button><div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="text-[10px] font-bold">Shipping pricing<select value={shippingMode} onChange={(e) => setShippingMode(e.target.value as 'included' | 'separate')} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs"><option value="included">Include in product price</option><option value="separate">Charge separately at checkout</option></select></label>
+              <label className="text-[10px] font-bold">Destination country<select value={shippingCountryCode} onChange={(e) => setShippingCountryCode(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs"><option value="NG">Nigeria</option><option value="GH">Ghana</option><option value="KE">Kenya</option><option value="ZA">South Africa</option><option value="GB">United Kingdom</option><option value="US">United States</option><option value="CA">Canada</option><option value="AE">United Arab Emirates</option></select></label>
+              <label className="text-[10px] font-bold sm:col-span-2">Quote postcode<input value={shippingPostalCode} onChange={(e) => setShippingPostalCode(e.target.value)} maxLength={20} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="Enter a destination postcode" /></label>
+            </div>
+            <p className="mt-2 text-[10px] text-[#666]">Shipping: {editing.vendor_product_sources[0].shipping_mode === 'included' ? 'Included in product price' : editing.vendor_product_sources[0].shipping_mode === 'separate' ? 'Charged separately at checkout' : 'Seller arranged'} · {Number(editing.vendor_product_sources[0].shipping_cost_usd ?? 0).toFixed(2)} USD allowance</p><p className="mt-2 text-xs font-bold">Estimated price: {money(Math.ceil(((Number(editing.vendor_product_sources[0].source_price) + (editing.vendor_product_sources[0].shipping_mode === 'included' ? Number(editing.vendor_product_sources[0].shipping_cost_usd ?? 0) : 0)) * Number(editing.vendor_product_sources[0].exchange_rate) * (1 + (Number(margin) || 0) / 100)) / 10) * 10)}</p></div>}
           <div className="md:col-span-2"><p className="text-xs font-bold">Current product photos</p><div className="mt-2 flex flex-wrap gap-3">{editing.product_images.map((image) => <div key={image.id} className="relative"><img src={supabase.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl} alt={image.alt_text ?? name} className="h-20 w-20 rounded-lg bg-gray-100 object-cover" /><button type="button" disabled={busy} onClick={() => void removeImage(image)} className="mt-1 text-[10px] font-bold text-red-600">Remove</button></div>)}{editing.external_image_url && <img src={editing.external_image_url} alt="" className="h-20 w-20 rounded-lg bg-gray-100 object-cover" />}</div><label className="mt-4 block text-xs font-bold">Add photos<input type="file" multiple accept="image/jpeg,image/png,image/webp,image/avif" onChange={choosePhotos} className="mt-2 block w-full text-xs" /></label>{newPhotos.length > 0 && <p className="mt-2 text-[10px] text-[#777]">{newPhotos.length} new photo(s) selected.</p>}</div>
         </div>
         {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700">{error}</p>}
