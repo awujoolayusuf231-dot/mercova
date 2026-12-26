@@ -365,5 +365,4 @@ $function$
 
   return jsonb_build_object('orders', v_result, 'reused', false);
 end;
-$function$
-
+$function$;
