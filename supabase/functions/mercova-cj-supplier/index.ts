@@ -481,7 +481,10 @@ Deno.serve(async (req: Request) => {
       for (const variant of variants) {
         const vid = String(variant.vid ?? "").trim();
         if (!vid) throw new Error("A CJ variant ID is missing. Refresh this product in your supplier catalogue.");
-        const inventoryRows = inventoryByVariant.get(vid) ?? [];
+        const savedInventories = Array.isArray(variant.inventories)
+          ? variant.inventories.map(asRecord)
+          : [];
+        const inventoryRows = [...savedInventories, ...(inventoryByVariant.get(vid) ?? [])];
         const stockedRows = inventoryRows.filter((row) =>
           Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0
         );
