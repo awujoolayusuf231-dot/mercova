@@ -37,7 +37,8 @@ export default function SellerProductManager({ ownerId, onChanged }: {
   const [loadingMore, setLoadingMore] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);\n  const [refreshingShipping, setRefreshingShipping] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refreshingShipping, setRefreshingShipping] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState<ProductRow | null>(null);
