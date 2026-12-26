@@ -11,6 +11,12 @@ type CartProduct = {
   currency: string;
   stock_quantity: number | null;
   reserved_quantity: number;
+  shipping_mode: 'seller_arranged' | 'included' | 'separate';
+  shipping_fee: number;
+  shipping_country_code: string | null;
+  shipping_method: string | null;
+  shipping_eta: string | null;
+  shipping_quote_expires_at: string | null;
   status: string;
   is_active: boolean;
   product_images: { storage_path: string; sort_order: number }[];
