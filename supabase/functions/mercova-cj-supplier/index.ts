@@ -64,9 +64,9 @@ async function decryptSecret(value: string): Promise<string> {
   const [ivPart, cipherPart] = value.split(".");
   if (!ivPart || !cipherPart) throw new Error("Stored supplier credentials could not be decrypted. Reconnect your CJ account.");
   const plain = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: base64ToBytes(ivPart) },
+    { name: "AES-GCM", iv: toArrayBuffer(base64ToBytes(ivPart)) },
     await encryptionKey(),
-    base64ToBytes(cipherPart),
+    toArrayBuffer(base64ToBytes(cipherPart)),
   );
   return new TextDecoder().decode(plain);
 }
