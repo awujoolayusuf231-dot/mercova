@@ -47,7 +47,8 @@ export default function CartPage() {
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [country, setCountry] = useState('Nigeria');
-  const [countryCode, setCountryCode] = useState('NG');\n  const [postalCode, setPostalCode] = useState('');
+  const [countryCode, setCountryCode] = useState('NG');
+  const [postalCode, setPostalCode] = useState('');
   const [buyerNote, setBuyerNote] = useState('');
 
   useEffect(() => {
