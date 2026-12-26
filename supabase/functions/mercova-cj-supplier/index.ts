@@ -327,7 +327,17 @@ Deno.serve(async (req: Request) => {
 
     if (action === "create_checkout_orders") {
       const checkoutId = typeof input.checkoutId === "string" ? input.checkoutId.trim() : "";
-      const items = Array.isArray(input.items) ? input.items.map(asRecord) : [];
+      const rawItems = Array.isArray(input.items) ? input.items.map(asRecord) : [];
+      const mergedItems = new Map<string, Json>();
+      for (const line of rawItems) {
+        const productId = String(line.product_id ?? "");
+        const variantId = typeof line.variant_id === "string" ? line.variant_id : "";
+        const key = productId + ":" + variantId;
+        const existing = mergedItems.get(key);
+        if (existing) existing.quantity = Number(existing.quantity ?? 0) + Number(line.quantity ?? 0);
+        else mergedItems.set(key, { ...line, product_id: productId, variant_id: variantId || null });
+      }
+      const items = [...mergedItems.values()];
       const address = asRecord(input.shippingAddress);
       const postalCode = String(address.postal_code ?? "").trim().slice(0, 20);
       const destinationCode = countryCodeForCJ(address.country_code || address.country);
