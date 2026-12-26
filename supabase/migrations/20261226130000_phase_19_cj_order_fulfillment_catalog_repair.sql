@@ -51,16 +51,10 @@ comment on table public.supplier_order_fulfillments is
 alter table public.products
   add column if not exists external_gallery_urls jsonb not null default '[]'::jsonb;
 
-do $
-begin
-  if not exists (
-    select 1 from pg_constraint where conname = 'products_external_gallery_urls_array_check'
-  ) then
-    alter table public.products
-      add constraint products_external_gallery_urls_array_check
-      check (jsonb_typeof(external_gallery_urls) = 'array');
-  end if;
-end $;
+ALTER TABLE public.products DROP CONSTRAINT IF EXISTS products_external_gallery_urls_array_check;
+ALTER TABLE public.products ADD CONSTRAINT products_external_gallery_urls_array_check CHECK (jsonb_typeof(external_gallery_urls) = 'array');
+
+
 
 with cj_galleries as (
   select
