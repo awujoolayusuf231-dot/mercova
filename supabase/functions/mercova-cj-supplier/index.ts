@@ -543,7 +543,6 @@ Deno.serve(async (req: Request) => {
           vid: variantId,
           quantity: Number(item.quantity),
           storeLineItemId: item.id,
-          ...(variantSku ? { sku: variantSku } : {}),
         });
         group.itemCount += 1;
         groupedLines.set(origin, group);
