@@ -302,7 +302,7 @@ Deno.serve(async (req: Request) => {
       const postalCode = String(address.postal_code ?? "").trim().slice(0, 20);
       const destinationCode = countryCodeForCJ(address.country_code || address.country);
       if (!checkoutId || !items.length || items.length > 50) return response({ error: "Your checkout session or cart is invalid. Refresh your cart and try again." }, 400);
-      if (postalCode.length < 2 || !/^[A-Za-z0-9\\s-]{2,20}$/.test(postalCode)) return response({ error: "Enter a valid delivery postcode before placing your order." }, 400);
+      if (postalCode.length < 2 || !/^[A-Za-z0-9\s-]{2,20}$/.test(postalCode)) return response({ error: "Enter a valid delivery postcode before placing your order." }, 400);
       if (destinationCode === "NG" && items.length) {
         const productIds = [...new Set(items.map((line) => String(line.product_id ?? "")).filter(Boolean))];
         const { data: localSources, error: localSourceError } = await admin.from("vendor_product_sources")
