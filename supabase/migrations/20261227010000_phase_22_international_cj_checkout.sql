@@ -14,6 +14,36 @@ set source_provider = 'cjdropshipping'
 from public.vendor_product_sources s
 where s.product_id = p.id and s.provider = 'cjdropshipping';
 
+-- Also mark CJ products created after this migration, including by an older
+-- frontend still in use during the coordinated rollout.
+create or replace function public.sync_cj_product_source_marker()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $function$
+begin
+  if new.provider = 'cjdropshipping' then
+    update public.products
+    set source_provider = 'cjdropshipping',
+        shipping_mode = 'seller_arranged',
+        shipping_fee = 0,
+        shipping_country_code = null,
+        shipping_method = 'CJ live international quote',
+        shipping_eta = null,
+        shipping_quote_updated_at = null,
+        shipping_quote_expires_at = null
+    where id = new.product_id;
+  end if;
+  return new;
+end;
+$function$;
+
+drop trigger if exists vendor_product_sources_sync_cj_marker on public.vendor_product_sources;
+create trigger vendor_product_sources_sync_cj_marker
+after insert or update of provider, product_id on public.vendor_product_sources
+for each row execute function public.sync_cj_product_source_marker();
+
 -- Normalize existing CJ listings so old seller-entered Nigeria shipping settings
 -- cannot conflict with the new live, destination-specific international quote.
 update public.products p
