@@ -102,6 +102,11 @@ begin
   perform set_config('request.jwt.claim.sub', p_buyer_id::text, true);
   perform set_config('request.jwt.claims', jsonb_build_object('sub', p_buyer_id::text, 'role', 'authenticated')::text, true);
 
+  select count(*)::integer into v_expected
+  from jsonb_to_recordset(p_items) as x(product_id uuid, quantity integer, variant_id uuid)
+  join public.vendor_product_sources s
+    on s.product_id = x.product_id and s.provider = 'cjdropshipping';
+
   v_destination_code := upper(coalesce(
     nullif(trim(p_shipping_address->>'country_code'), ''),
     case lower(trim(coalesce(p_shipping_address->>'country','')))
@@ -113,32 +118,29 @@ begin
     case when length(trim(coalesce(p_shipping_address->>'country',''))) = 2
       then trim(p_shipping_address->>'country') else null end
   ));
-  if v_destination_code is null or v_destination_code !~ '^[A-Z]{2}$' then
-    raise exception 'The buyer delivery country could not be validated.' using errcode = '22023';
+
+  if v_destination_code is not null and v_destination_code ~ '^[A-Z]{2}$' then
+    -- The legacy checkout RPC understands only a limited country-name list.
+    -- Pass the validated ISO code to it, then restore the buyer's readable address.
+    v_rpc_address := p_shipping_address || jsonb_build_object(
+      'country', v_destination_code,
+      'country_code', v_destination_code
+    );
+    v_saved_address := p_shipping_address || jsonb_build_object('country_code', v_destination_code);
+  else
+    if v_expected > 0 then
+      raise exception 'The buyer delivery country could not be validated for CJ shipping.' using errcode = '22023';
+    end if;
+    -- Manual-only orders do not need CJ country-code validation.
+    v_destination_code := null;
+    v_rpc_address := p_shipping_address - 'country_code';
+    v_saved_address := p_shipping_address - 'country_code';
   end if;
 
-  -- The legacy checkout RPC understands only a limited country-name list.
-  -- Pass the validated ISO code to it, then restore the buyer's readable address.
-  v_rpc_address := p_shipping_address || jsonb_build_object(
-    'country', v_destination_code,
-    'country_code', v_destination_code
-  );
-  v_saved_address := p_shipping_address || jsonb_build_object('country_code', v_destination_code);
-
-  if exists (
-    select 1
-    from jsonb_to_recordset(p_items) as x(product_id uuid, quantity integer, variant_id uuid)
-    join public.vendor_product_sources s
-      on s.product_id = x.product_id and s.provider = 'cjdropshipping'
-  ) and v_destination_code = 'NG' then
+  if v_expected > 0 and v_destination_code = 'NG' then
     raise exception 'CJ Dropshipping products cannot be delivered within Nigeria. Manual Mercova products remain available nationwide.'
       using errcode = '23514';
   end if;
-
-  select count(*)::integer into v_expected
-  from jsonb_to_recordset(p_items) as x(product_id uuid, quantity integer, variant_id uuid)
-  join public.vendor_product_sources s
-    on s.product_id = x.product_id and s.provider = 'cjdropshipping';
 
   select count(distinct (q.product_id::text || ':' || coalesce(q.variant_id::text, 'none')))::integer
     into v_matched
