@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AuthDialog from './components/AuthDialog';
 import NotificationBell from './components/NotificationBell';
+import RouteErrorBoundary from './components/RouteErrorBoundary';
 import { disableMercovaPush } from './lib/push';
 import { addCartLine, readCart } from './lib/cart';
 import { supabase } from './lib/supabase';
@@ -211,9 +212,9 @@ export default function App() {
   if (isAdminOrdersRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading order support desk…</div>}><AdminOrderDesk /></Suspense>;
   if (isAdminRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading secure admin workspace…</div>}><AdminDashboard /></Suspense>;
   if (isAdminCommercialRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading plan management…</div>}><AdminCommercial /></Suspense>;
-  if (isSellerOrdersRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller orders…</div>}><SellerOrders /></Suspense>;
+  if (isSellerOrdersRoute) return <RouteErrorBoundary title="Seller orders could not be displayed"><Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller orders…</div>}><SellerOrders /></Suspense></RouteErrorBoundary>;
   if (isCartRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Opening your cart…</div>}><CartPage /></Suspense>;
-  if (isCustomerOrdersRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading your orders…</div>}><CustomerOrders /></Suspense>;
+  if (isCustomerOrdersRoute) return <RouteErrorBoundary title="Your orders could not be displayed"><Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading your orders…</div>}><CustomerOrders /></Suspense></RouteErrorBoundary>;
   if (isSellerRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f7f8] text-sm text-[#777]">Loading seller workspace…</div>}><SellerDashboard /></Suspense>;
   if (isSellerStorefrontRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f7f6f4] text-sm text-[#777]">Opening independent store…</div>}><SellerStorefront /></Suspense>;
   if (isShopRoute || isExploreRoute || isCategoryRoute) return <Suspense fallback={<div className="grid min-h-screen place-items-center bg-[#f8f8f8] text-sm text-[#777]">Loading marketplace…</div>}><MarketplaceBrowsePage mode={isExploreRoute ? 'explore' : isCategoryRoute ? 'category' : 'shop'} /></Suspense>;
