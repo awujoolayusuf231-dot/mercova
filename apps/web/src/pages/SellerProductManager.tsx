@@ -8,7 +8,7 @@ type SourceRow = {
   variant_data: unknown[]; external_product_id: string; catalogue_item_id: string | null;
   shipping_mode: 'seller_arranged' | 'included' | 'separate'; shipping_cost_usd: number;
   shipping_country_code: string | null; shipping_postal_code: string | null;
-  shipping_quote_updated_at: string | null; shipping_quote_expires_at: string | null;
+  shipping_quotes: unknown[]; shipping_quote_updated_at: string | null; shipping_quote_expires_at: string | null;
   shipping_method: string | null; shipping_eta: string | null;
 };
 type ProductRow = {
@@ -169,13 +169,26 @@ export default function SellerProductManager({ ownerId, onChanged }: {
       short_description: shortDescription.trim() || null, description: description.trim() || null,
       price: finalPrice, compare_at_price: numericCompare, stock_quantity: numericStock,
       external_image_url: externalImage.trim() || null,
-      ...(source ? { shipping_mode: shippingMode, shipping_fee: numericShippingFee, shipping_country_code: null, shipping_method: null, shipping_eta: null, shipping_quote_updated_at: null, shipping_quote_expires_at: null } : {}),
+      ...(source ? {
+        shipping_mode: shippingMode, shipping_fee: numericShippingFee,
+        shipping_country_code: source.shipping_country_code,
+        shipping_method: source.shipping_method, shipping_eta: source.shipping_eta,
+        shipping_quote_updated_at: source.shipping_quote_updated_at,
+        shipping_quote_expires_at: source.shipping_quote_expires_at,
+      } : {}),
     }).eq('id', editing.id).eq('owner_id', ownerId);
     if (updateError) { setError(updateError.message); setBusy(false); return; }
 
     if (source) {
       const { error: sourceError } = await supabase.from('vendor_product_sources').update({
-        margin_percent: numericMargin, auto_update_price: autoPrice, shipping_mode: shippingMode, shipping_cost_usd: 0, shipping_country_code: null, shipping_postal_code: null, shipping_method: null, shipping_eta: null, shipping_quotes: [], shipping_quote_updated_at: null, shipping_quote_expires_at: null,
+        margin_percent: numericMargin, auto_update_price: autoPrice, shipping_mode: shippingMode,
+        shipping_cost_usd: source.shipping_cost_usd ?? 0,
+        shipping_country_code: source.shipping_country_code,
+        shipping_postal_code: source.shipping_postal_code,
+        shipping_method: source.shipping_method, shipping_eta: source.shipping_eta,
+        shipping_quotes: source.shipping_quotes ?? [],
+        shipping_quote_updated_at: source.shipping_quote_updated_at,
+        shipping_quote_expires_at: source.shipping_quote_expires_at,
       }).eq('id', source.id).eq('owner_id', ownerId);
       if (sourceError) { setError('Product details were saved, but supplier pricing settings could not be saved: ' + sourceError.message); setBusy(false); await load(); return; }
     }
