@@ -27,19 +27,6 @@ type SavedItem = {
 };
 type Category = { id: string; name: string };
 type ExchangeRate = { rate: number; rateDate: string; fetchedAt: string; stale: boolean; autoUpdatedProducts: number };
-type ShippingQuote = {
-  success: boolean; destinationCountryCode: string; postalCode: string | null;
-  shippingCostUSD: number; logisticName: string; shippingEta: string;
-  quotedAt: string; expiresAt: string; variantQuotes: { externalVariantId: string; shippingCostUSD: number }[];
-  quoteBasis: string;
-};
-const SHIPPING_COUNTRIES = [
-  { code: 'NG', label: 'Nigeria' }, { code: 'GH', label: 'Ghana' },
-  { code: 'KE', label: 'Kenya' }, { code: 'ZA', label: 'South Africa' },
-  { code: 'GB', label: 'United Kingdom' }, { code: 'US', label: 'United States' },
-  { code: 'CA', label: 'Canada' }, { code: 'AE', label: 'United Arab Emirates' },
-];
-
 type ConnectionStatus = {
   connected: boolean;
   connection: { provider_account_id: string | null; connected_at: string; last_checked_at: string | null } | null;
@@ -50,7 +37,18 @@ const FUNCTION_NAME = 'mercova-cj-supplier';
 
 async function invokeSupplier<T>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke(FUNCTION_NAME, { body });
-  if (error) throw new Error(error.message || 'Supplier service is temporarily unavailable.');
+  if (error) {
+    const context = (error as { context?: unknown }).context;
+    if (context instanceof Response) {
+      try {
+        const payload = await context.clone().json() as { error?: string; message?: string };
+        if (payload.error || payload.message) throw new Error(payload.error || payload.message);
+      } catch (caught) {
+        if (caught instanceof Error && caught.message !== 'Unexpected end of JSON input') throw caught;
+      }
+    }
+    throw new Error(error.message || 'Supplier service is temporarily unavailable.');
+  }
   if (data?.error) throw new Error(String(data.error));
   return data as T;
 }
@@ -95,10 +93,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
   const [autoUpdatePrice, setAutoUpdatePrice] = useState(true);
   const [manualSellingPrice, setManualSellingPrice] = useState('');
   const [shippingMode, setShippingMode] = useState<'included' | 'separate'>('separate');
-  const [shippingCountryCode, setShippingCountryCode] = useState('NG');
-  const [shippingPostalCode, setShippingPostalCode] = useState('');
-  const [shippingQuote, setShippingQuote] = useState<ShippingQuote | null>(null);
-  const [quotingShipping, setQuotingShipping] = useState(false);
+  const [shippingFeeNgn, setShippingFeeNgn] = useState('');
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -185,32 +180,10 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
     }
   }
 
-  async function calculateShipping(item: SavedItem) {
-    setError('');
-    setNotice('');
-    setShippingQuote(null);
-    if (!shippingPostalCode.trim()) { setError('Enter a destination postcode so CJ can calculate a more accurate shipping estimate.'); return; }
-    setQuotingShipping(true);
-    try {
-      const quote = await invokeSupplier<ShippingQuote>({
-        action: 'quote_product_shipping', catalogueItemId: item.id,
-        destinationCountryCode: shippingCountryCode, postalCode: shippingPostalCode.trim(),
-      });
-      if (!quote.success || !Number.isFinite(quote.shippingCostUSD) || quote.shippingCostUSD <= 0) throw new Error('CJ did not return a valid shipping quote.');
-      setShippingQuote(quote);
-      setNotice('CJ shipping quote calculated for ' + shippingCountryCode + '. The quote expires in 24 hours.');
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not calculate CJ shipping.');
-    } finally {
-      setQuotingShipping(false);
-    }
-  }
-
   function estimatedSellingPrice(item: SavedItem) {
     if (!exchangeRate || !item.source_price) return 0;
     const margin = Math.max(0, Number(marginPercent) || 0);
-    const landedSourceCost = Number(item.source_price) + (shippingMode === 'included' ? Number(shippingQuote?.shippingCostUSD ?? 0) : 0);
-    return Math.ceil((landedSourceCost * exchangeRate.rate * (1 + margin / 100)) / 10) * 10;
+    return Math.ceil((Number(item.source_price) * exchangeRate.rate * (1 + margin / 100)) / 10) * 10;
   }
 
   async function createMercovaListing(item: SavedItem) {
@@ -222,10 +195,10 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
     if (!item.source_price || Number(item.source_price) <= 0) { setError('CJ did not provide a valid supplier price for this product.'); return; }
     if (!exchangeRate || !Number.isFinite(exchangeRate.rate) || exchangeRate.rate <= 0) { setError('A current USD/NGN exchange rate is required before creating this listing.'); return; }
     if (!Number.isFinite(margin) || margin < 0 || margin > 1000) { setError('Enter a profit margin between 0 and 1000 percent.'); return; }
-    if (!shippingQuote || new Date(shippingQuote.expiresAt).getTime() <= Date.now()) { setError('Calculate a fresh CJ shipping quote before creating this listing.'); return; }
-    if (shippingQuote.destinationCountryCode !== shippingCountryCode) { setError('The shipping quote destination changed. Recalculate shipping.'); return; }
+    const flatShippingFee = shippingMode === 'separate' ? Number(shippingFeeNgn) : 0;
+    if (shippingMode === 'separate' && (!Number.isFinite(flatShippingFee) || flatShippingFee <= 0)) { setError('Enter a nationwide delivery fee greater than zero, or choose included shipping.'); return; }
     if (!Number.isFinite(price) || price <= 0) { setError('Enter a valid selling price.'); return; }
-    const minimumLandedCost = (Number(item.source_price) + (shippingMode === 'included' ? Number(shippingQuote.shippingCostUSD) : 0)) * exchangeRate.rate;
+    const minimumLandedCost = Number(item.source_price) * exchangeRate.rate;
     if (price < minimumLandedCost) { setError('Selling price cannot be below the supplier cost' + (shippingMode === 'included' ? ' plus included shipping' : '') + '.'); return; }
     setBusy(true);
     let productId = '';
@@ -275,12 +248,12 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         is_active: true,
         external_image_url: images[0] || item.image_url,
         shipping_mode: shippingMode,
-        shipping_fee: shippingMode === 'separate' ? Math.ceil((shippingQuote.shippingCostUSD * exchangeRate.rate) / 10) * 10 : 0,
-        shipping_country_code: shippingCountryCode,
-        shipping_method: shippingQuote.logisticName,
-        shipping_eta: shippingQuote.shippingEta || null,
-        shipping_quote_updated_at: shippingQuote.quotedAt,
-        shipping_quote_expires_at: shippingQuote.expiresAt,
+        shipping_fee: flatShippingFee,
+        shipping_country_code: null,
+        shipping_method: null,
+        shipping_eta: null,
+        shipping_quote_updated_at: null,
+        shipping_quote_expires_at: null,
       }).select('id').single();
       if (productError || !product) throw productError ?? new Error('Mercova could not create this product draft.');
       productId = product.id;
@@ -302,14 +275,14 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         auto_update_price: autoUpdatePrice,
         variant_data: item.variant_data ?? [],
         shipping_mode: shippingMode,
-        shipping_cost_usd: shippingQuote.shippingCostUSD,
-        shipping_country_code: shippingCountryCode,
-        shipping_method: shippingQuote.logisticName,
-        shipping_eta: shippingQuote.shippingEta || null,
-        shipping_quotes: shippingQuote.variantQuotes ?? [],
-        shipping_postal_code: shippingQuote.postalCode,
-        shipping_quote_updated_at: shippingQuote.quotedAt,
-        shipping_quote_expires_at: shippingQuote.expiresAt,
+        shipping_cost_usd: 0,
+        shipping_country_code: null,
+        shipping_method: null,
+        shipping_eta: null,
+        shipping_quotes: [],
+        shipping_postal_code: null,
+        shipping_quote_updated_at: null,
+        shipping_quote_expires_at: null,
       });
       if (sourceError) throw sourceError;
       let imageNotice = '';
@@ -324,7 +297,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
       setNotice(item.title + ' has been added to My Products as a draft. ' + detailDescription.length + ' description characters and ' + variants.length + ' variants were imported.' + imageNotice + ' Edit the listing and submit it for Mercova review when ready.');
       setPublishingItemId(null);
       setManualSellingPrice('');
-      setShippingQuote(null);
+      setShippingFeeNgn('');
       onProductCreated?.();
     } catch (caught) {
       if (productId) await supabase.from('products').delete().eq('id', productId);
@@ -440,41 +413,28 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
               <label className="text-[10px] font-bold">Mercova category<select value={listingCategoryId} onChange={(e) => setListingCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs"><option value="">Choose category</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
               <label className="text-[10px] font-bold">Profit margin (%)<input type="number" min="0" max="1000" step="0.5" value={marginPercent} onChange={(e) => setMarginPercent(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" /></label>
               <div className="rounded-lg border border-black/[.06] bg-white p-3 sm:col-span-2">
-                <p className="text-xs font-extrabold">Shipping pricing</p>
-                <p className="mt-1 text-[10px] leading-5 text-[#777]">Mercova calculates CJ freight for every product variant. The highest single-unit variant quote is used as a conservative per-unit shipping allowance.</p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <label className="text-[10px] font-bold">How should shipping be charged?
-                    <select value={shippingMode} onChange={(e) => setShippingMode(e.target.value as 'included' | 'separate')} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs">
-                      <option value="separate">Charge shipping separately at checkout</option>
-                      <option value="included">Include shipping in product price</option>
-                    </select>
-                  </label>
-                  <label className="text-[10px] font-bold">Shipping destination
-                    <select value={shippingCountryCode} onChange={(e) => { setShippingCountryCode(e.target.value); setShippingQuote(null); }} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs">
-                      {SHIPPING_COUNTRIES.map((country) => <option key={country.code} value={country.code}>{country.label}</option>)}
-                    </select>
-                  </label>
-                  <label className="text-[10px] font-bold sm:col-span-2">Destination postcode
-                    <input required value={shippingPostalCode} onChange={(e) => { setShippingPostalCode(e.target.value); setShippingQuote(null); }} maxLength={20} placeholder="Enter a postcode for the destination" className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" />
-                  </label>
-                </div>
-                <button type="button" disabled={quotingShipping || !shippingPostalCode.trim()} onClick={() => void calculateShipping(item)} className="mt-3 rounded-full border border-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-[#D71920] disabled:opacity-50">{quotingShipping ? 'Calculating CJ shipping…' : shippingQuote ? 'Refresh shipping quote' : 'Calculate CJ shipping'}</button>
-                {shippingQuote && <div className="mt-3 rounded-lg bg-[#f7f7f7] p-3 text-[10px]">
-                  <p className="font-extrabold text-green-800">Shipping quote ready · {shippingQuote.destinationCountryCode}</p>
-                  <p className="mt-1 text-[#666]">Maximum variant quote: {usd(shippingQuote.shippingCostUSD)} · {shippingQuote.logisticName}{shippingQuote.shippingEta ? ' · ' + shippingQuote.shippingEta : ''}</p>
-                  <p className="mt-1 text-[#888]">Expires: {new Date(shippingQuote.expiresAt).toLocaleString()}</p>
-                  <p className="mt-1 text-[#888]">{shippingQuote.quoteBasis}</p>
-                </div>}
+                <p className="text-xs font-extrabold">Nationwide shipping pricing</p>
+                <p className="mt-1 text-[10px] leading-5 text-[#777]">The buyer enters their own delivery postcode at checkout. CJ freight is calculated against the buyer's address when the order is fulfilled, not against a seller-entered postcode.</p>
+                <label className="mt-3 block text-[10px] font-bold">How should shipping be charged?
+                  <select value={shippingMode} onChange={(e) => setShippingMode(e.target.value as 'included' | 'separate')} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs">
+                    <option value="separate">Charge a flat nationwide delivery fee</option>
+                    <option value="included">Include delivery in my product price</option>
+                  </select>
+                </label>
+                {shippingMode === 'separate' && <label className="mt-3 block text-[10px] font-bold">Flat nationwide delivery fee (₦)
+                  <input required type="number" min="1" step="1" value={shippingFeeNgn} onChange={(e) => setShippingFeeNgn(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="e.g. 2500" />
+                </label>}
+                <p className="mt-2 text-[10px] leading-5 text-[#777]">{shippingMode === 'included' ? 'The buyer will not pay an extra delivery fee. Set your product price high enough to cover delivery.' : 'The buyer pays this flat fee at checkout. Any difference from CJ’s final freight cost is the seller’s responsibility.'}</p>
               </div>
               <label className="flex items-center gap-2 text-[10px] font-semibold sm:col-span-2"><input type="checkbox" checked={autoUpdatePrice} onChange={(e) => setAutoUpdatePrice(e.target.checked)} />Automatically recalculate product pricing when the daily USD/NGN rate refreshes</label>
               {!autoUpdatePrice && <label className="text-[10px] font-bold sm:col-span-2">Your selling price (₦)<input type="number" min="1" step="1" value={manualSellingPrice} onChange={(e) => setManualSellingPrice(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="Enter your selling price" /></label>}
               <div className="rounded-lg bg-white p-3 sm:col-span-2">
-                <p className="text-[10px] text-[#777]">Supplier cost: {usd(item.source_price)} · Shipping allowance: {shippingQuote ? usd(shippingQuote.shippingCostUSD) : 'Not calculated'} · Exchange rate: {exchangeRate ? '₦' + exchangeRate.rate.toFixed(2) + ' / USD' : 'Unavailable'}</p>
-                <p className="mt-1 text-sm font-black">Estimated product price: {shippingQuote ? (autoUpdatePrice ? money(estimatedSellingPrice(item)) : (manualSellingPrice ? money(Number(manualSellingPrice)) : 'Enter a price')) : 'Calculate shipping first'}</p>
+                <p className="text-[10px] text-[#777]">Supplier cost: {usd(item.source_price)} · Shipping: {shippingMode === 'included' ? 'included in your price' : 'separate flat fee ' + money(Number(shippingFeeNgn) || 0)} · Exchange rate: {exchangeRate ? '₦' + exchangeRate.rate.toFixed(2) + ' / USD' : 'Unavailable'}</p>
+                <p className="mt-1 text-sm font-black">Estimated product price: {autoUpdatePrice ? money(estimatedSellingPrice(item)) : (manualSellingPrice ? money(Number(manualSellingPrice)) : 'Enter a price')}</p>
                 <p className="mt-1 text-[10px] text-[#777]">{shippingMode === 'included' ? 'Shipping will be included in this product price.' : 'Shipping will be added separately to the order total at checkout.'}</p>
               </div>
             </div>
-            <button disabled={busy || !listingCategoryId || !exchangeRate || !shippingQuote || new Date(shippingQuote.expiresAt).getTime() <= Date.now()} type="button" onClick={() => void createMercovaListing(item)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Creating draft…' : 'Create draft in My Products'}</button>
+            <button disabled={busy || !listingCategoryId || !exchangeRate || (shippingMode === 'separate' && !(Number(shippingFeeNgn) > 0))} type="button" onClick={() => void createMercovaListing(item)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Creating draft…' : 'Create draft in My Products'}</button>
           </div>}
         </article>)}</div>}
       </section>
