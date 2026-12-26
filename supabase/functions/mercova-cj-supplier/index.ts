@@ -82,6 +82,17 @@ async function cjRequest(path: string, token?: string, body?: Json): Promise<Jso
   return payload;
 }
 
+async function ensureCJProductInMyProducts(token: string, productId: string): Promise<"added" | "already_added"> {
+  try {
+    await cjRequest("/product/addToMyProduct", token, { productId });
+    return "added";
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : "CJ rejected the My Products request.";
+    if (/already added|has been added to my products/i.test(message)) return "already_added";
+    throw new Error("CJ could not add product " + productId + " to the connected owner's My Products: " + message);
+  }
+}
+
 function asRecord(value: unknown): Json {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
 }
@@ -102,6 +113,45 @@ function extractProducts(data: unknown): Json[] {
   }
   if (Array.isArray(root.productList)) products.push(...root.productList.map(asRecord));
   return products;
+}
+
+function countryCodeForCJ(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) throw new Error("The delivery country is missing. Update the buyer delivery address before sending this order to CJ.");
+  const normalized = raw.toLowerCase().replace(/[.,]/g, "").trim();
+  if (normalized === "uk" || normalized === "united kingdom" || normalized === "great britain") return "GB";
+  if (/^[a-z]{2}$/i.test(raw)) return raw.toUpperCase();
+  const countries: Record<string, string> = {
+    nigeria: "NG", "united states": "US", "united states of america": "US",
+    usa: "US", canada: "CA", "united kingdom": "GB", britain: "GB",
+    australia: "AU", "new zealand": "NZ", ghana: "GH", kenya: "KE",
+    "south africa": "ZA", germany: "DE", france: "FR", italy: "IT",
+    spain: "ES", netherlands: "NL", belgium: "BE", ireland: "IE",
+    sweden: "SE", norway: "NO", denmark: "DK", switzerland: "CH",
+    austria: "AT", portugal: "PT", poland: "PL", finland: "FI",
+    "united arab emirates": "AE", uae: "AE", "saudi arabia": "SA",
+    india: "IN", pakistan: "PK", bangladesh: "BD", singapore: "SG",
+    malaysia: "MY", philippines: "PH", indonesia: "ID", thailand: "TH",
+    japan: "JP", "south korea": "KR", china: "CN", brazil: "BR",
+    mexico: "MX", argentina: "AR", egypt: "EG", morocco: "MA",
+    uganda: "UG", tanzania: "TZ", rwanda: "RW", cameroon: "CM",
+    senegal: "SN", ivorycoast: "CI", "cote d ivoire": "CI",
+  };
+  const code = countries[normalized];
+  if (!code) throw new Error('CJ cannot identify the delivery country code for "' + raw + '". Use a valid country name or ISO two-letter code.');
+  return code;
+}
+
+function variantOriginCode(variant: Json): string | null {
+  const rawInventories = variant.inventories;
+  const inventories = Array.isArray(rawInventories)
+    ? rawInventories.map(asRecord)
+    : rawInventories && typeof rawInventories === "object"
+      ? [asRecord(rawInventories)]
+      : [];
+  const available = inventories.find((item) => Number(item.cjInventory ?? item.totalInventory ?? item.inventoryNum ?? item.quantity ?? 0) > 0) ?? inventories[0];
+  const candidate = available?.countryCode ?? available?.country ?? variant.countryCode;
+  return typeof candidate === "string" && /^[A-Z]{2}$/i.test(candidate.trim()) ? candidate.trim().toUpperCase() : null;
 }
 
 async function requireSeller(admin: ReturnType<typeof createClient>, userId: string, requireActiveSubscription: boolean) {
@@ -188,25 +238,33 @@ async function refreshExchangeRate(admin: ReturnType<typeof createClient>, owner
   }
 
   const { data: sources, error: sourceError } = await admin.from("vendor_product_sources")
-    .select("id,product_id,source_price,margin_percent")
-    .eq("owner_id", ownerId).eq("auto_update_price", true);
+    .select("id,product_id,source_price,margin_percent,auto_update_price,shipping_mode,shipping_cost_usd")
+    .eq("owner_id", ownerId);
   if (sourceError) throw new Error("The rate was loaded, but supplier products could not be updated.");
 
+  let autoUpdatedProducts = 0;
   for (const source of sources ?? []) {
     const sourcePrice = Number(source.source_price);
     const margin = Number(source.margin_percent);
-    if (!Number.isFinite(sourcePrice) || sourcePrice < 0 || !Number.isFinite(margin) || margin < 0) continue;
-    const sellingPrice = Math.ceil((sourcePrice * rate * (1 + margin / 100)) / 10) * 10;
-    const { error: productError } = await admin.from("products").update({ price: sellingPrice })
+    const shippingCost = Math.max(0, Number(source.shipping_cost_usd ?? 0));
+    const includedShipping = source.shipping_mode === "included" ? shippingCost : 0;
+    const shippingFee = source.shipping_mode === "separate" ? Math.ceil((shippingCost * rate) / 10) * 10 : 0;
+    const productPatch: Json = { shipping_fee: shippingFee };
+    if (source.auto_update_price === true) {
+      if (!Number.isFinite(sourcePrice) || sourcePrice < 0 || !Number.isFinite(margin) || margin < 0) continue;
+      productPatch.price = Math.ceil(((sourcePrice + includedShipping) * rate * (1 + margin / 100)) / 10) * 10;
+      autoUpdatedProducts += 1;
+    }
+    const { error: productError } = await admin.from("products").update(productPatch)
       .eq("id", source.product_id).eq("owner_id", ownerId);
-    if (productError) throw new Error("The exchange rate was saved, but a supplier product price could not be updated.");
+    if (productError) throw new Error("The exchange rate was saved, but a supplier product's shipping or price could not be updated.");
     const { error: sourceUpdateError } = await admin.from("vendor_product_sources").update({
       exchange_rate: rate, exchange_rate_updated_at: fetchedAt,
     }).eq("id", source.id).eq("owner_id", ownerId);
-    if (sourceUpdateError) throw new Error("A supplier product price was updated, but its rate history could not be saved.");
+    if (sourceUpdateError) throw new Error("A supplier product's rate history could not be saved.");
   }
 
-  return { baseCurrency: "USD", quoteCurrency: "NGN", rate, rateDate, fetchedAt, stale, autoUpdatedProducts: sources?.length ?? 0 };
+  return { baseCurrency: "USD", quoteCurrency: "NGN", rate, rateDate, fetchedAt, stale, autoUpdatedProducts };
 }
 
 Deno.serve(async (req: Request) => {
@@ -309,22 +367,65 @@ Deno.serve(async (req: Request) => {
       if (!productId || productId.length > 200) return response({ error: "A valid CJ product ID is required." }, 400);
       const connection = await getConnection(admin, ownerId);
       const token = await accessToken(admin, connection);
+      const myProductStatus = await ensureCJProductInMyProducts(token, productId);
       const detailsPayload = await cjRequest("/product/query?pid=" + encodeURIComponent(productId) + "&features=enable_combine", token);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const variantsPayload = await cjRequest("/product/variant/query?pid=" + encodeURIComponent(productId), token);
-      const details = asRecord(detailsPayload.data);
+      const fullDetailsPayload = await cjRequest("/product/productDetail/query", token, { id: productId });
+      const queryDetails = asRecord(detailsPayload.data);
+      const fullDetails = asRecord(fullDetailsPayload.data);
+      const details: Json = { ...fullDetails, ...queryDetails };
+      const inventoryByVid = new Map<string, Json[]>();
+      for (const inventoryEntry of (Array.isArray(fullDetails.variantInventory) ? fullDetails.variantInventory : []).map(asRecord)) {
+        const vid = String(inventoryEntry.vid ?? "");
+        const inventory = Array.isArray(inventoryEntry.inventory) ? inventoryEntry.inventory.map(asRecord) : [];
+        if (vid) inventoryByVid.set(vid, inventory);
+      }
       const variantRoot = asRecord(variantsPayload.data);
-      const variantData = Array.isArray(variantsPayload.data)
+      const queryVariantData = Array.isArray(variantsPayload.data)
         ? variantsPayload.data
         : Array.isArray(variantRoot.variants)
           ? variantRoot.variants
-          : Array.isArray(details.variants)
-            ? details.variants
+          : Array.isArray(queryDetails.variants)
+            ? queryDetails.variants
             : [];
-      const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? input.title ?? "CJ product").slice(0, 200);
+      const normalizedQueryVariants = queryVariantData.map((rawVariant) => {
+        const variant = asRecord(rawVariant);
+        const vid = String(variant.vid ?? variant.id ?? "");
+        return { ...variant, vid, inventories: inventoryByVid.get(vid) ?? (Array.isArray(variant.inventories) ? variant.inventories : []) };
+      });
+      const detailedVariants = Array.isArray(fullDetails.stanProducts) ? fullDetails.stanProducts.map((rawVariant) => {
+        const variant = asRecord(rawVariant);
+        const vid = String(variant.id ?? variant.vid ?? "");
+        return {
+          vid,
+          variantSku: variant.sku,
+          variantKey: variant.variantkey,
+          variantNameEn: variant.nameen,
+          variantImage: variant.img,
+          variantSellPrice: variant.sellprice,
+          inventories: inventoryByVid.get(vid) ?? [],
+        };
+      }) : [];
+      const variantData = normalizedQueryVariants.length ? normalizedQueryVariants : detailedVariants;
+      if ((!Array.isArray(details.productImageSet) || !details.productImageSet.length) && Array.isArray(fullDetails.newImgList)) {
+        details.productImageSet = fullDetails.newImgList;
+      }
+      if ((!Array.isArray(details.productImageSet) || !details.productImageSet.length) && typeof fullDetails.img === "string") {
+        details.productImageSet = [fullDetails.img];
+      }
+      if (typeof details.description !== "string" || !details.description.trim()) {
+        details.description = typeof fullDetails.description === "string" ? fullDetails.description : "";
+      }
+      const fallbackDescription = typeof input.description === "string" ? input.description.trim().slice(0, 12000) : "";
+      if (typeof details.description !== "string" || !details.description.trim()) {
+        details.description = fallbackDescription;
+      }
+      details.mercovaMyProductStatus = myProductStatus;
+      const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? details.nameen ?? input.title ?? "CJ product").slice(0, 200);
       const sku = String(details.productSku ?? details.sku ?? input.sku ?? "").slice(0, 200);
-      const image = typeof details.bigImage === "string" ? details.bigImage : (typeof input.imageUrl === "string" ? input.imageUrl : null);
-      const sourcePrice = Number(details.sellPrice ?? details.nowPrice ?? input.sourcePrice ?? 0);
+      const image = typeof details.bigImage === "string" ? details.bigImage : (typeof details.bigimg === "string" ? details.bigimg : (typeof input.imageUrl === "string" ? input.imageUrl : null));
+      const sourcePrice = Number(details.sellPrice ?? details.nowPrice ?? details.sellprice ?? input.sourcePrice ?? 0);
       const { data: saved, error } = await admin.from("vendor_supplier_catalogue_items").upsert({
         owner_id: ownerId,
         provider: "cjdropshipping",
@@ -342,6 +443,80 @@ Deno.serve(async (req: Request) => {
         .single();
       if (error) throw new Error("CJ product details were retrieved, but the private catalogue entry could not be saved.");
       return response({ success: true, item: saved });
+    }
+
+
+    if (action === "quote_product_shipping") {
+      const itemId = typeof input.catalogueItemId === "string" ? input.catalogueItemId.trim() : "";
+      const destinationCode = countryCodeForCJ(input.destinationCountryCode);
+      const postalCode = typeof input.postalCode === "string" ? input.postalCode.trim().slice(0, 20) : "";
+      if (!itemId) return response({ error: "Choose a saved CJ catalogue product first." }, 400);
+      if (postalCode && !/^[0-9\s\-.,/#]+$/.test(postalCode)) return response({ error: "The destination postcode contains unsupported characters." }, 400);
+      const { data: catalogueItem, error: catalogueError } = await admin.from("vendor_supplier_catalogue_items")
+        .select("id,owner_id,external_product_id,title,variant_data")
+        .eq("id", itemId).eq("owner_id", ownerId).eq("provider", "cjdropshipping").maybeSingle();
+      if (catalogueError) throw new Error("Could not load this saved CJ product.");
+      if (!catalogueItem) return response({ error: "This CJ product is not in your private supplier catalogue." }, 404);
+      const variants = Array.isArray(catalogueItem.variant_data) ? catalogueItem.variant_data.map(asRecord) : [];
+      if (!variants.length) throw new Error("CJ did not provide selectable variants for this product. Refresh the supplier product before listing it.");
+      if (variants.length > 20) throw new Error("This product has more than 20 variants. Reduce the CJ variant selection before calculating shipping.");
+      const connection = await getConnection(admin, ownerId);
+      const token = await accessToken(admin, connection);
+      const detailPayload = await cjRequest("/product/productDetail/query", token, { id: catalogueItem.external_product_id });
+      const detail = asRecord(detailPayload.data);
+      const inventoryByVariant = new Map<string, Json[]>();
+      for (const entry of (Array.isArray(detail.variantInventory) ? detail.variantInventory : []).map(asRecord)) {
+        const vid = String(entry.vid ?? "");
+        const rows = Array.isArray(entry.inventory) ? entry.inventory.map(asRecord) : [];
+        if (vid) inventoryByVariant.set(vid, rows);
+      }
+      const quotes: Json[] = [];
+      for (const variant of variants) {
+        const vid = String(variant.vid ?? "").trim();
+        if (!vid) throw new Error("A CJ variant ID is missing. Refresh this product in your supplier catalogue.");
+        const inventoryRows = inventoryByVariant.get(vid) ?? [];
+        const origin = variantOriginCode(variant) ?? (() => {
+          const stocked = inventoryRows.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0);
+          const chosen = (stocked.length ? stocked : inventoryRows).find((row) => typeof row.countryCode === "string" && /^[A-Z]{2}$/i.test(String(row.countryCode).trim()));
+          return chosen ? countryCodeForCJ(chosen.countryCode) : null;
+        })();
+        if (!origin) throw new Error("CJ did not return a usable warehouse for variant " + vid + ". Check its stock and warehouse availability.");
+        const freightPayload = await cjRequest("/logistic/freightCalculate", token, {
+          startCountryCode: origin,
+          endCountryCode: destinationCode,
+          products: [{ vid, quantity: 1 }],
+          ...(postalCode ? { zip: postalCode } : {}),
+        });
+        const options = Array.isArray(freightPayload.data) ? freightPayload.data.map(asRecord)
+          .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
+        if (!options.length) throw new Error("CJ has no available shipping method for variant " + vid + " to " + destinationCode + ".");
+        options.sort((a, b) => Number(a.totalPostageFee ?? a.logisticPrice ?? Number.MAX_SAFE_INTEGER) - Number(b.totalPostageFee ?? b.logisticPrice ?? Number.MAX_SAFE_INTEGER));
+        const chosen = options[0];
+        const cost = Number(chosen.totalPostageFee ?? chosen.logisticPrice ?? chosen.wrapPostage ?? 0);
+        if (!Number.isFinite(cost) || cost <= 0) throw new Error("CJ returned an invalid shipping price for variant " + vid + ".");
+        quotes.push({
+          externalVariantId: vid,
+          originCountryCode: origin,
+          shippingCostUSD: cost,
+          logisticName: String(chosen.logisticName).trim().slice(0, 80),
+          shippingEta: String(chosen.logisticAging ?? "").slice(0, 40),
+        });
+      }
+      const maxQuote = quotes.reduce((best, quote) => Number(quote.shippingCostUSD) > Number(best.shippingCostUSD) ? quote : best, quotes[0]);
+      const quotedAt = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      return response({
+        success: true,
+        destinationCountryCode: destinationCode,
+        postalCode: postalCode || null,
+        shippingCostUSD: Number(maxQuote.shippingCostUSD),
+        logisticName: String(maxQuote.logisticName),
+        shippingEta: String(maxQuote.shippingEta ?? ""),
+        quotedAt,
+        expiresAt,
+        variantQuotes: quotes,
+        quoteBasis: "Highest single-unit variant quote, used as a conservative per-unit shipping allowance.",
+      });
     }
 
     if (action === "list_saved") {
@@ -391,6 +566,265 @@ Deno.serve(async (req: Request) => {
       const { error: rowsError } = await admin.from("product_images").upsert(rows, { onConflict: "product_id,storage_path" });
       if (rowsError) throw new Error("Product images were uploaded but could not be attached to the Mercova listing.");
       return response({ success: true, images: rows.length });
+    }
+
+
+    if (action === "sync_paid_order") {
+      const orderId = typeof input.orderId === "string" ? input.orderId.trim() : "";
+      if (!orderId) return response({ error: "A Mercova order ID is required." }, 400);
+
+      const { data: order, error: orderError } = await admin.from("orders")
+        .select("id,order_number,seller_id,status,payment_status,shipping_address,buyer_note")
+        .eq("id", orderId).maybeSingle();
+      if (orderError) throw new Error("Could not load the Mercova order for CJ fulfillment.");
+      if (!order || order.seller_id !== ownerId) return response({ error: "This order does not belong to your seller account." }, 404);
+      if (order.payment_status !== "confirmed" || !["paid", "processing"].includes(order.status)) {
+        return response({ error: "Only payment-confirmed orders that have not been marked as shipped can be sent to CJ. This order is currently " + order.status + "." }, 409);
+      }
+
+      const { data: orderItems, error: itemsError } = await admin.from("order_items")
+        .select("id,product_id,product_variant_id,quantity")
+        .eq("order_id", orderId);
+      if (itemsError) throw new Error("Could not load the order items for CJ fulfillment.");
+      const productIds = [...new Set((orderItems ?? []).map((item) => item.product_id).filter((id): id is string => Boolean(id)))];
+      if (!productIds.length) return response({ error: "This order has no products that can be fulfilled through CJ." }, 422);
+
+      const [{ data: sources, error: sourceError }, { data: productVariants, error: variantError }] = await Promise.all([
+        admin.from("vendor_product_sources")
+          .select("product_id,owner_id,provider,external_product_id,variant_data")
+          .eq("owner_id", ownerId).eq("provider", "cjdropshipping").in("product_id", productIds),
+        admin.from("product_variants")
+          .select("id,product_id,external_variant_id,sku,variant_label")
+          .in("product_id", productIds),
+      ]);
+      if (sourceError) throw new Error("Could not load the CJ product mappings for this order.");
+      if (variantError) throw new Error("Could not load the selected product options for CJ fulfillment.");
+
+      const sourceByProduct = new Map((sources ?? []).map((source) => [source.product_id, source]));
+      const cjItems = (orderItems ?? []).filter((item) => item.product_id && sourceByProduct.has(item.product_id));
+      if (!cjItems.length) return response({ error: "No CJ Dropshipping product mappings were found for this order." }, 422);
+      const connection = await getConnection(admin, ownerId);
+      const token = await accessToken(admin, connection);
+      const cjProductIds = [...new Set((sources ?? []).map((source) => String(source.external_product_id ?? "")).filter(Boolean))];
+      for (const cjProductId of cjProductIds) await ensureCJProductInMyProducts(token, cjProductId);
+      const inventoryByVariant = new Map<string, Json[]>();
+      for (const cjProductId of cjProductIds) {
+        const productDetailPayload = await cjRequest("/product/productDetail/query", token, { id: cjProductId });
+        const productDetail = asRecord(productDetailPayload.data);
+        for (const inventoryEntry of (Array.isArray(productDetail.variantInventory) ? productDetail.variantInventory : []).map(asRecord)) {
+          const vid = String(inventoryEntry.vid ?? "");
+          const inventory = Array.isArray(inventoryEntry.inventory) ? inventoryEntry.inventory.map(asRecord) : [];
+          if (vid) inventoryByVariant.set(vid, inventory);
+        }
+      }
+      const variantRows = productVariants ?? [];
+      const groupedLines = new Map<string, { products: Json[]; itemCount: number }>();
+
+      for (const item of cjItems) {
+        if (!item.product_id) continue;
+        const source = sourceByProduct.get(item.product_id);
+        if (!source) continue;
+        const sourceVariants = Array.isArray(source.variant_data) ? source.variant_data.map(asRecord) : [];
+        const productOptions = variantRows.filter((variant) => variant.product_id === item.product_id);
+        let selectedOption = productOptions.find((variant) => variant.id === item.product_variant_id) ?? null;
+        if (!selectedOption && !item.product_variant_id && productOptions.length === 1) selectedOption = productOptions[0];
+
+        let sourceVariant: Json | null = null;
+        if (selectedOption?.external_variant_id) {
+          sourceVariant = sourceVariants.find((variant) => String(variant.vid ?? "") === String(selectedOption?.external_variant_id)) ?? null;
+        }
+        if (!sourceVariant && selectedOption?.sku) {
+          sourceVariant = sourceVariants.find((variant) => String(variant.variantSku ?? "") === String(selectedOption?.sku)) ?? null;
+        }
+        if (!sourceVariant && sourceVariants.length === 1) sourceVariant = sourceVariants[0];
+
+        const variantId = String(selectedOption?.external_variant_id ?? sourceVariant?.vid ?? "").trim();
+        const variantSku = String(selectedOption?.sku ?? sourceVariant?.variantSku ?? "").trim();
+        if (!variantId) {
+          throw new Error("A CJ variant ID is missing for one of the ordered products. Reopen the listing, refresh its CJ variants and ensure the buyer selects a valid option before checkout.");
+        }
+        let origin = variantOriginCode(sourceVariant ?? {});
+        if (!origin) {
+          const inventoryRows = inventoryByVariant.get(variantId) ?? [];
+          const availableInventory = inventoryRows.filter((row) => typeof row.countryCode === "string" && String(row.countryCode).trim());
+          const inStock = availableInventory.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? 0) > 0);
+          const chosenInventory = (inStock.length ? inStock : availableInventory).sort((a, b) =>
+            Number(b.cjInventory ?? b.totalInventory ?? b.inventoryNum ?? 0) - Number(a.cjInventory ?? a.totalInventory ?? a.inventoryNum ?? 0)
+          )[0];
+          if (!chosenInventory) {
+            throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check the product inventory in the connected CJ account before retrying.");
+          }
+          origin = countryCodeForCJ(chosenInventory.countryCode);
+        }
+        const group = groupedLines.get(origin) ?? { products: [], itemCount: 0 };
+        group.products.push({
+          vid: variantId,
+          quantity: Number(item.quantity),
+          storeLineItemId: item.id,
+        });
+        group.itemCount += 1;
+        groupedLines.set(origin, group);
+      }
+
+      if (!groupedLines.size) return response({ error: "No CJ Dropshipping product mappings were found for this order. Check that the products were imported from the connected CJ account." }, 422);
+
+      const address = asRecord(order.shipping_address);
+      const destinationCode = countryCodeForCJ(address.country_code || address.countryCode || address.country);
+      const customerName = String(address.full_name ?? address.name ?? "").trim().slice(0, 50);
+      const addressLine1 = String(address.address_line1 ?? address.address ?? address.street ?? "").trim().slice(0, 500);
+      const city = String(address.city ?? "").trim().slice(0, 50);
+      const countryName = String(address.country ?? "").trim().slice(0, 50);
+      const phone = String(address.phone ?? "").trim().slice(0, 20);
+      if (!customerName || !addressLine1 || !city || !countryName) {
+        throw new Error("The buyer delivery address is incomplete. A recipient name, address, city and country are required by CJ.");
+      }
+
+      const results: Json[] = [];
+
+      for (const [origin, group] of groupedLines) {
+        const { data: existing, error: existingError } = await admin.from("supplier_order_fulfillments")
+          .select("id,status,cj_order_id,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,last_attempt_at")
+          .eq("order_id", orderId).eq("provider", "cjdropshipping").eq("from_country_code", origin).maybeSingle();
+        if (existingError) throw new Error("Could not check the previous CJ fulfillment submission.");
+
+        if (existing?.status === "submitted") {
+          results.push({
+            fromCountryCode: origin, status: "submitted", alreadySubmitted: true,
+            cjOrderId: existing.cj_order_id, cjOrderNumber: existing.cj_order_number,
+            cjOrderStatus: existing.cj_order_status, logisticName: existing.logistic_name,
+            shippingCostUSD: existing.shipping_cost_usd, shippingEta: existing.shipping_eta,
+          });
+          continue;
+        }
+        if (existing?.status === "submitting" && existing.last_attempt_at &&
+            Date.now() - new Date(existing.last_attempt_at).getTime() < 10 * 60 * 1000) {
+          results.push({ fromCountryCode: origin, status: "submitting", message: "A CJ submission is already in progress." });
+          continue;
+        }
+
+        const now = new Date().toISOString();
+        const claimPatch = {
+          status: "submitting",
+          attempt_count: Number(existing?.attempt_count ?? 0) + 1,
+          last_attempt_at: now,
+          last_error: null,
+        };
+        let claimed = false;
+        if (existing) {
+          let claimQuery = admin.from("supplier_order_fulfillments").update(claimPatch).eq("id", existing.id);
+          if (existing.status === "submitting") {
+            claimQuery = claimQuery.lt("last_attempt_at", new Date(Date.now() - 10 * 60 * 1000).toISOString());
+          } else {
+            claimQuery = claimQuery.in("status", ["pending", "failed"]);
+          }
+          const { data: claim, error: claimError } = await claimQuery.select("id").maybeSingle();
+          if (claimError) throw new Error("Could not claim the CJ fulfillment retry.");
+          claimed = Boolean(claim);
+        } else {
+          const { data: claim, error: claimError } = await admin.from("supplier_order_fulfillments")
+            .insert({
+              order_id: orderId, owner_id: ownerId, provider: "cjdropshipping",
+              from_country_code: origin, ...claimPatch,
+            }).select("id").maybeSingle();
+          if (claimError && claimError.code !== "23505") throw new Error("Could not create the CJ fulfillment record.");
+          claimed = Boolean(claim);
+        }
+        if (!claimed) {
+          const { data: latest } = await admin.from("supplier_order_fulfillments")
+            .select("status,cj_order_id,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta")
+            .eq("order_id", orderId).eq("provider", "cjdropshipping").eq("from_country_code", origin).maybeSingle();
+          results.push({
+            fromCountryCode: origin, status: String(latest?.status ?? "submitting"),
+            cjOrderId: latest?.cj_order_id, cjOrderNumber: latest?.cj_order_number,
+            cjOrderStatus: latest?.cj_order_status, logisticName: latest?.logistic_name,
+            shippingCostUSD: latest?.shipping_cost_usd, shippingEta: latest?.shipping_eta,
+            message: "Another request is already handling this CJ order.",
+          });
+          continue;
+        }
+
+        try {
+          const freightPayload = await cjRequest("/logistic/freightCalculate", token, {
+            startCountryCode: origin,
+            endCountryCode: destinationCode,
+            products: group.products.map((product) => ({ vid: product.vid, quantity: product.quantity })),
+            ...(typeof (address.postal_code ?? address.postalCode ?? address.zip) === "string" ? { zip: String(address.postal_code ?? address.postalCode ?? address.zip).slice(0, 20) } : {}),
+          });
+          const freightOptions = Array.isArray(freightPayload.data) ? freightPayload.data.map(asRecord)
+            .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
+          if (!freightOptions.length) {
+            throw new Error("CJ has no available shipping method for " + countryName + " from " + origin + ". Check the destination address or choose another CJ product/warehouse.");
+          }
+          freightOptions.sort((a, b) => {
+            const aPrice = Number(a.logisticPrice ?? a.totalPostageFee ?? Number.MAX_SAFE_INTEGER);
+            const bPrice = Number(b.logisticPrice ?? b.totalPostageFee ?? Number.MAX_SAFE_INTEGER);
+            return aPrice - bPrice;
+          });
+          const chosenFreight = freightOptions[0];
+          const logisticName = String(chosenFreight.logisticName).trim().slice(0, 50);
+          const shippingCost = Number(chosenFreight.totalPostageFee ?? chosenFreight.logisticPrice ?? chosenFreight.wrapPostage ?? 0);
+          const mercovaOrderNumber = String(order.order_number ?? orderId).replace(/[\r\n\t]/g, "").slice(0, 35);
+          const cjOrderNumber = "MERCOVA-" + orderId.replace(/-/g, "") + "-" + origin;
+          const createPayload: Json = {
+            orderNumber: cjOrderNumber,
+            shippingCountryCode: destinationCode,
+            shippingCountry: countryName,
+            shippingProvince: String(address.state ?? address.province ?? "").trim().slice(0, 50),
+            shippingCity: city,
+            shippingPhone: phone,
+            shippingCustomerName: customerName,
+            shippingAddress: addressLine1,
+            shippingAddress2: String(address.address_line2 ?? address.address2 ?? "").trim().slice(0, 500),
+            ...(typeof (address.postal_code ?? address.postalCode ?? address.zip) === "string" && String(address.postal_code ?? address.postalCode ?? address.zip).trim() ? { shippingZip: String(address.postal_code ?? address.postalCode ?? address.zip).trim().slice(0, 20) } : {}),
+            remark: ("Mercova order " + mercovaOrderNumber).slice(0, 500),
+            logisticName,
+            fromCountryCode: origin,
+            shopLogisticsType: 2,
+            orderFlow: 1,
+            products: group.products,
+          };
+          const createdPayload = await cjRequest("/shopping/order/createOrderV3", token, createPayload);
+          const created = asRecord(createdPayload.data);
+          const cjOrderIdValue = created.orderId ?? created.cjOrderId ?? created.orderCode ?? null;
+          const cjOrderId = cjOrderIdValue == null ? null : String(cjOrderIdValue);
+          const cjOrderNum = String(created.orderNum ?? created.orderNumber ?? created.orderCode ?? cjOrderNumber);
+          const cjOrderStatus = String(created.orderStatus ?? "CREATED");
+          const submittedAt = new Date().toISOString();
+          const { error: saveError } = await admin.from("supplier_order_fulfillments").update({
+            status: "submitted",
+            cj_order_id: cjOrderId,
+            cj_order_number: cjOrderNum,
+            cj_order_status: cjOrderStatus,
+            logistic_name: logisticName,
+            shipping_cost_usd: Number.isFinite(shippingCost) ? shippingCost : null,
+            shipping_eta: String(chosenFreight.logisticAging ?? "").slice(0, 40) || null,
+            last_error: null,
+            submitted_at: submittedAt,
+            last_attempt_at: submittedAt,
+          }).eq("order_id", orderId).eq("provider", "cjdropshipping").eq("from_country_code", origin);
+          if (saveError) throw new Error("CJ created the order, but Mercova could not save the CJ order reference. Retry safely; the same CJ order number will be reused.");
+          results.push({
+            fromCountryCode: origin, status: "submitted", cjOrderId, cjOrderNumber: cjOrderNum,
+            cjOrderStatus, logisticName, shippingCostUSD: Number.isFinite(shippingCost) ? shippingCost : null,
+            shippingEta: String(chosenFreight.logisticAging ?? ""),
+          });
+        } catch (caught) {
+          const message = caught instanceof Error ? caught.message : "CJ fulfillment submission failed.";
+          await admin.from("supplier_order_fulfillments").update({
+            status: "failed", last_error: message.slice(0, 500), last_attempt_at: new Date().toISOString(),
+          }).eq("order_id", orderId).eq("provider", "cjdropshipping").eq("from_country_code", origin);
+          results.push({ fromCountryCode: origin, status: "failed", error: message.slice(0, 500) });
+        }
+      }
+
+      const failed = results.some((result) => result.status === "failed");
+      const inProgress = results.some((result) => result.status === "submitting");
+      return response({
+        success: !failed && !inProgress,
+        alreadySubmitted: results.length > 0 && results.every((result) => result.status === "submitted"),
+        error: failed ? "One or more CJ fulfillment orders could not be submitted. Review the error and retry from Mercova order management." : (inProgress ? "CJ submission is already in progress. Refresh the order in a moment." : null),
+        orders: results,
+      });
     }
 
     if (action === "remove_saved") {

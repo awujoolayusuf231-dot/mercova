@@ -13,6 +13,7 @@ type SellerOrder = {
   status: string;
   payment_status: string;
   subtotal: number;
+  shipping_total: number;
   total_amount: number;
   shipping_address: Record<string, string>;
   buyer_note: string | null;
@@ -345,7 +346,7 @@ export default function SellerOrders() {
             return <article key={order.id} className="overflow-hidden rounded-[1.5rem] border border-black/[.05] bg-white shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-black/[.05] p-5 sm:p-6">
                 <div><p className="text-[9px] font-extrabold tracking-[.18em] text-[#D71920]">{order.seller_store_name_snapshot}</p><h2 className="mt-1 text-xl font-black">{order.order_number}</h2><p className="mt-1 text-[10px] text-[#999]">Placed {new Date(order.created_at).toLocaleString()}</p></div>
-                <div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-[#f2f2f2] px-3 py-2 text-[10px] font-bold">{statusLabels[order.status] ?? order.status}</span><strong className="text-lg font-black">{money(Number(order.total_amount), order.currency)}</strong></div>
+                <div className="flex flex-wrap items-center gap-2"><span className="rounded-full bg-[#f2f2f2] px-3 py-2 text-[10px] font-bold">{statusLabels[order.status] ?? order.status}</span><div className="text-right"><strong className="block text-lg font-black">{money(Number(order.total_amount), order.currency)}</strong>{Number(order.shipping_total ?? 0) > 0 && <span className="text-[9px] text-[#777]">Includes {money(Number(order.shipping_total), order.currency)} shipping</span>}</div></div>
               </div>
               <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_300px]">
                 <div className="min-w-0">

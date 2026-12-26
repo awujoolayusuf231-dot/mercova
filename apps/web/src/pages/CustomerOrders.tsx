@@ -11,6 +11,8 @@ type OrderItem = {
   quantity: number;
   unit_price: number;
   line_total: number;
+  shipping_line_total: number;
+  shipping_mode_snapshot: string;
   variant_snapshot?: { label?: string; options?: Record<string, string> } | null;
 };
 type OrderEvent = { id: string; event_type: string; from_status: string | null; to_status: string | null; note: string | null; created_at: string };
@@ -23,6 +25,7 @@ type MarketplaceOrder = {
   status: string;
   payment_status: string;
   subtotal: number;
+  shipping_total: number;
   total_amount: number;
   shipping_address: Record<string, string>;
   buyer_note: string | null;
@@ -303,9 +306,9 @@ export default function CustomerOrders() {
                 <div className="min-w-0">
                   <div className="space-y-3">{order.order_items.map((item) => <div key={item.id} className="flex items-center gap-3 rounded-xl bg-[#fafafa] p-3">
                     <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-[#eee]">{item.product_image_path_snapshot && <img src={supabase.storage.from('product-images').getPublicUrl(item.product_image_path_snapshot).data.publicUrl} alt="" className="h-full w-full object-cover" />}</div>
-                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-extrabold">{item.product_name_snapshot}</p><p className="mt-1 text-[10px] text-[#888]">Qty {item.quantity} · {money(Number(item.unit_price), order.currency)}</p>{item.variant_snapshot?.label && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Option: {item.variant_snapshot.label}</p>}</div><p className="shrink-0 text-xs font-black">{money(Number(item.line_total), order.currency)}</p>
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-extrabold">{item.product_name_snapshot}</p><p className="mt-1 text-[10px] text-[#888]">Qty {item.quantity} · {money(Number(item.unit_price), order.currency)}</p>{Number(item.shipping_line_total ?? 0) > 0 && <p className="mt-1 text-[10px] text-[#777]">Shipping · {money(Number(item.shipping_line_total), order.currency)}</p>}{item.variant_snapshot?.label && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Option: {item.variant_snapshot.label}</p>}</div><p className="shrink-0 text-xs font-black">{money(Number(item.line_total), order.currency)}</p>
                   </div>)}</div>
-                  <div className="mt-4 flex items-center justify-between border-t border-black/[.06] pt-4"><span className="text-xs font-bold text-[#777]">Order total</span><strong className="text-xl font-black">{money(Number(order.total_amount), order.currency)}</strong></div>
+                  <div className="mt-4 space-y-2 border-t border-black/[.06] pt-4"><div className="flex items-center justify-between"><span className="text-xs text-[#777]">Items subtotal</span><span className="text-xs font-bold">{money(Number(order.subtotal), order.currency)}</span></div><div className="flex items-center justify-between"><span className="text-xs text-[#777]">Shipping</span><span className="text-xs font-bold">{money(Number(order.shipping_total ?? 0), order.currency)}</span></div><div className="flex items-center justify-between pt-1"><span className="text-xs font-bold text-[#777]">Order total</span><strong className="text-xl font-black">{money(Number(order.total_amount), order.currency)}</strong></div></div>
                   <button type="button" onClick={() => setExpanded((current) => ({ ...current, [order.id]: !current[order.id] }))} className="mt-3 text-[10px] font-extrabold text-[#D71920]">{expanded[order.id] ? 'Hide order details ↑' : 'View order details ↓'}</button>
                   {expanded[order.id] && <div className="mt-3 grid gap-3 rounded-xl bg-[#fafafa] p-4 text-xs sm:grid-cols-2">
                     <div><p className="font-extrabold">Delivery address</p><p className="mt-1 leading-6 text-[#666]">{order.shipping_address.full_name}<br />{order.shipping_address.phone}<br />{order.shipping_address.address_line1}{order.shipping_address.address_line2 ? ', ' + order.shipping_address.address_line2 : ''}<br />{order.shipping_address.city}, {order.shipping_address.state}<br />{order.shipping_address.country}</p></div>

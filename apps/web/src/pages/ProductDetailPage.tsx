@@ -8,6 +8,7 @@ type Product = {
   id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; description: string | null;
   short_description: string | null; price: number; compare_at_price: number | null; currency: string;
   stock_quantity: number | null; reserved_quantity: number; sku: string | null;
+  shipping_mode: 'seller_arranged' | 'included' | 'separate'; shipping_fee: number; shipping_country_code: string | null; shipping_method: string | null; shipping_eta: string | null; shipping_quote_expires_at: string | null;
   categories: { name: string; slug: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
 };
@@ -37,7 +38,7 @@ export default function ProductDetailPage() {
       setLoading(true);
       setError('');
       const { data, error: queryError } = await supabase.from('products')
-        .select('id,owner_id,owner_role,name,slug,external_image_url,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
+        .select('id,owner_id,owner_role,name,slug,external_image_url,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,shipping_mode,shipping_fee,shipping_country_code,shipping_method,shipping_eta,shipping_quote_expires_at,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
         .eq('slug', slug).eq('status', 'published').eq('is_active', true).maybeSingle();
       if (!active) return;
       if (queryError) setError(queryError.message);
@@ -132,6 +133,9 @@ export default function ProductDetailPage() {
             <h1 className="mt-3 text-3xl font-black leading-[1.05] tracking-[-.055em] sm:text-5xl">{product.name}</h1>
             {rating && <p className="mt-3 text-sm font-bold text-[#99651b]">★ {rating.average_rating.toFixed(1)} <span className="font-normal text-[#888]">· {rating.review_count} verified reviews</span></p>}
             <p className="mt-5 text-3xl font-black">{money(Number(selectedVariant?.price ?? product.price),product.currency)}</p>
+            {product.shipping_mode === 'included' && <p className="mt-2 text-xs font-bold text-green-700">Shipping included to {product.shipping_country_code || 'selected destination'}{product.shipping_eta ? ' · ' + product.shipping_eta : ''}</p>}
+            {product.shipping_mode === 'separate' && <p className="mt-2 text-xs font-semibold text-[#555]">Shipping {money(Number(product.shipping_fee), product.currency)} at checkout · {product.shipping_country_code || 'selected destination'}{product.shipping_eta ? ' · ' + product.shipping_eta : ''}</p>}
+            {product.shipping_mode !== 'seller_arranged' && product.shipping_quote_expires_at && new Date(product.shipping_quote_expires_at).getTime() <= Date.now() && <p className="mt-2 text-xs font-semibold text-amber-700">The seller's shipping estimate needs refreshing before checkout.</p>}
             {product.compare_at_price && product.compare_at_price > product.price && <p className="mt-1 text-xs text-[#999] line-through">{money(Number(product.compare_at_price),product.currency)}</p>}
             <p className="mt-5 text-sm leading-7 text-[#666]">{product.short_description || 'A product available from the Mercova marketplace.'}</p>
             {variants.length > 0 && <fieldset className="mt-6"><legend className="text-xs font-extrabold">Choose an option <span className="font-normal text-[#888]">(required)</span></legend><div className="mt-3 flex flex-wrap gap-2">{variants.map((variant) => <button key={variant.id} type="button" onClick={() => { setSelectedVariantId(variant.id); setActiveImage(0); }} className={'rounded-full border px-4 py-2.5 text-[11px] font-bold transition ' + (selectedVariantId === variant.id ? 'border-[#D71920] bg-red-50 text-[#D71920]' : 'border-black/10 hover:border-[#D71920]')}>{variant.variant_label}</button>)}</div>{selectedVariant && <p className="mt-2 text-[10px] text-[#777]">{Object.entries(selectedVariant.option_values || {}).map(([key,value]) => key + ': ' + value).join(' · ')}{selectedVariant.sku ? ' · SKU ' + selectedVariant.sku : ''}</p>}</fieldset>}
