@@ -56,7 +56,7 @@ with cj_descriptions as (
       trim(regexp_replace(
         replace(replace(replace(
           regexp_replace(
-            regexp_replace(coalesce(c.product_data->>'description',''), '<img\\b[^>]*>', ' ', 'gi'),
+            regexp_replace(coalesce(c.product_data->>'description',''), '<img[^>]*>', ' ', 'gi'),
             '<[^>]+>', ' ', 'g'
           ),
           '&nbsp;', ' '
