@@ -232,6 +232,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         owner_id: authData.user.id,
         created_by: authData.user.id,
         owner_role: ownerRole,
+        source_provider: 'cjdropshipping',
         category_id: listingCategoryId,
         name: String(details.productNameEn || details.nameEn || item.title).slice(0, 200),
         slug: slugBase + '-' + crypto.randomUUID().slice(0, 8),
