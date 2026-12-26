@@ -482,21 +482,46 @@ Deno.serve(async (req: Request) => {
         const vid = String(variant.vid ?? "").trim();
         if (!vid) throw new Error("A CJ variant ID is missing. Refresh this product in your supplier catalogue.");
         const inventoryRows = inventoryByVariant.get(vid) ?? [];
-        const origin = variantOriginCode(variant) ?? (() => {
-          const stocked = inventoryRows.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0);
-          const chosen = (stocked.length ? stocked : inventoryRows).find((row) => typeof row.countryCode === "string" && /^[A-Z]{2}$/i.test(String(row.countryCode).trim()));
-          return chosen ? countryCodeForCJ(chosen.countryCode) : null;
-        })();
-        if (!origin) throw new Error("CJ did not return a usable warehouse for variant " + vid + ". Check its stock and warehouse availability.");
-        const freightPayload = await cjRequest("/logistic/freightCalculate", token, {
-          startCountryCode: origin,
-          endCountryCode: destinationCode,
-          products: [{ vid, quantity: 1 }],
-          ...(postalCode ? { zip: postalCode } : {}),
-        });
-        const options = Array.isArray(freightPayload.data) ? freightPayload.data.map(asRecord)
-          .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
-        if (!options.length) throw new Error("CJ has no available shipping method for variant " + vid + " to " + destinationCode + ".");
+        const stockedRows = inventoryRows.filter((row) =>
+          Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0
+        );
+        const candidateRows = stockedRows.length ? stockedRows : inventoryRows;
+        const candidateOrigins = [...new Set(candidateRows
+          .map((row) => row.countryCode ?? row.country)
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim().toUpperCase())
+          .filter((value) => /^[A-Z]{2}$/.test(value)))];
+        const preferredOrigin = variantOriginCode(variant);
+        if (preferredOrigin && !candidateOrigins.includes(preferredOrigin)) candidateOrigins.unshift(preferredOrigin);
+        if (!candidateOrigins.length) throw new Error("CJ did not return a usable warehouse for variant " + vid + ". Check its stock and warehouse availability.");
+
+        let origin = "";
+        let options: Json[] = [];
+        let lastRouteError = "";
+        for (const candidateOrigin of candidateOrigins) {
+          try {
+            const freightPayload = await cjRequest("/logistic/freightCalculate", token, {
+              startCountryCode: candidateOrigin,
+              endCountryCode: destinationCode,
+              products: [{ vid, quantity: 1 }],
+              ...(postalCode ? { zip: postalCode } : {}),
+            });
+            const available = Array.isArray(freightPayload.data) ? freightPayload.data.map(asRecord)
+              .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
+            if (available.length) {
+              origin = candidateOrigin;
+              options = available;
+              break;
+            }
+          } catch (routeError) {
+            lastRouteError = routeError instanceof Error ? routeError.message : "CJ route lookup failed.";
+          }
+        }
+        if (!origin || !options.length) {
+          throw new Error("CJ has no available shipping method for variant " + vid + " to " + destinationCode +
+            ". Checked stocked warehouses: " + candidateOrigins.join(", ") +
+            (lastRouteError ? ". Last CJ response: " + lastRouteError.slice(0, 180) : "") + ".");
+        }
         options.sort((a, b) => Number(a.totalPostageFee ?? a.logisticPrice ?? Number.MAX_SAFE_INTEGER) - Number(b.totalPostageFee ?? b.logisticPrice ?? Number.MAX_SAFE_INTEGER));
         const chosen = options[0];
         const cost = Number(chosen.totalPostageFee ?? chosen.logisticPrice ?? chosen.wrapPostage ?? 0);
