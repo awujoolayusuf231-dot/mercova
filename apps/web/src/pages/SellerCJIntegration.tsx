@@ -272,7 +272,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         margin_percent: margin,
         auto_update_price: autoUpdatePrice,
         variant_data: item.variant_data ?? [],
-        shipping_mode: 'separate',
+        shipping_mode: 'seller_arranged',
         shipping_cost_usd: 0,
         shipping_country_code: null,
         shipping_method: 'CJ live international quote',
