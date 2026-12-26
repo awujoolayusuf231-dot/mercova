@@ -422,7 +422,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
                     <option value="included">Include delivery in my product price</option>
                   </select>
                 </label>
-                {shippingMode === 'separate' && <label className="mt-3 block text-[10px] font-bold">Flat nationwide delivery fee (₦)
+                {shippingMode === 'separate' && <label className="mt-3 block text-[10px] font-bold">Flat nationwide delivery fee per unit (₦)
                   <input required type="number" min="1" step="1" value={shippingFeeNgn} onChange={(e) => setShippingFeeNgn(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="e.g. 2500" />
                 </label>}
                 <p className="mt-2 text-[10px] leading-5 text-[#777]">{shippingMode === 'included' ? 'The buyer will not pay an extra delivery fee. Automatic price updates are turned off so you can enter a final product price that already covers nationwide delivery.' : 'The buyer pays this flat fee at checkout. Any difference from CJ’s final freight cost is the seller’s responsibility.'}</p>
