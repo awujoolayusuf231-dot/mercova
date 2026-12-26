@@ -65,7 +65,7 @@ end $;
 with cj_galleries as (
   select
     p.id as product_id,
-    jsonb_agg(to_jsonb(g.url) order by g.first_position) as image_urls
+    jsonb_agg(to_jsonb(raw_image.url) order by raw_image.position) as image_urls
   from public.products p
   join public.vendor_product_sources s on s.product_id = p.id and s.provider = 'cjdropshipping'
   join public.vendor_supplier_catalogue_items c on c.id = s.catalogue_item_id
@@ -73,9 +73,6 @@ with cj_galleries as (
     case when jsonb_typeof(c.product_data->'productImageSet') = 'array'
       then c.product_data->'productImageSet' else '[]'::jsonb end
   ) with ordinality as raw_image(url, position)
-  join lateral (
-    select raw_image.url, min(raw_image.position) as first_position
-  ) g on true
   where raw_image.url ~ '^https://([a-z0-9-]+\.)*cjdropshipping\.com/'
   group by p.id
 )
