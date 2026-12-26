@@ -266,7 +266,7 @@ Deno.serve(async (req: Request) => {
     const ownerId = authData.user.id;
     const input = asRecord(await req.json());
     const action = typeof input.action === "string" ? input.action : "";
-    await requireSeller(admin, ownerId, ["connect", "search", "import", "exchange_rate", "sync_paid_order"].includes(action));
+    await requireSeller(admin, ownerId, ["connect", "search", "import", "exchange_rate"].includes(action));
 
     if (action === "connect") {
       const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";

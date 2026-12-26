@@ -157,7 +157,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
     setNotice('');
     setBusy(true);
     try {
-      await invokeSupplier({ action: 'import', productId: product.id, title: product.name, sku: product.sku, imageUrl: product.imageUrl, sourcePrice: product.sourcePrice, description: product.description });
+      await invokeSupplier({ action: 'import', productId: product.id, title: product.name, sku: product.sku, imageUrl: product.imageUrl, sourcePrice: product.sourcePrice });
       setNotice(product.name + ' was saved to your private supplier catalogue. It has not been published on Mercova.');
       const result = await invokeSupplier<{ items: SavedItem[] }>({ action: 'list_saved' });
       setSaved(result.items ?? []);
@@ -191,7 +191,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError || !authData.user) throw new Error('Your seller session has expired. Please sign in again.');
       const details = record(item.product_data);
-      const detailDescription = plainDescription(details.description || details.productDescription || item.product_data?.description || item.product_data?.productDescription || '');
+      const detailDescription = plainDescription(details.description);
       const optionName = String(details.productKeyEn || details.productKey || 'Option').slice(0, 80);
       const variants = (item.variant_data ?? []).map((value, index) => {
         const variant = record(value);

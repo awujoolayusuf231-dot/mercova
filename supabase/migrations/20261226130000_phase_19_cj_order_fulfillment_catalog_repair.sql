@@ -42,6 +42,7 @@ using (owner_id = (select auth.uid()) or (select private.is_admin()));
 
 revoke all on public.supplier_order_fulfillments from anon, authenticated;
 grant select on public.supplier_order_fulfillments to authenticated;
+grant all on public.supplier_order_fulfillments to service_role;
 
 comment on table public.supplier_order_fulfillments is
   'Idempotent CJ Dropshipping order handoff records. CJ orders are created after Mercova payment confirmation and remain unpaid until the seller pays in MyCJ.';
