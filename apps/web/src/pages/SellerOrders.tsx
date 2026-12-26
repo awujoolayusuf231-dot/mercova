@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 
-type OrderItem = { id: string; product_name_snapshot: string; product_sku_snapshot: string | null; quantity: number; unit_price: number; line_total: number; variant_snapshot?: { label?: string; options?: Record<string, string> } | null };
+type OrderItem = { id: string; product_name_snapshot: string; product_sku_snapshot: string | null; quantity: number; unit_price: number; line_total: number; variant_snapshot?: { label?: string; options?: Record<string, string> } | null; products?: { vendor_product_sources?: { provider: string }[] | null } | null };
+type CJFulfillment = { id: string; provider: string; status: string; from_country_code: string; cj_order_number: string | null; cj_order_status: string | null; logistic_name: string | null; shipping_cost_usd: number | null; shipping_eta: string | null; last_error: string | null; attempt_count: number; submitted_at: string | null };
 type OrderEvent = { id: string; event_type: string; note: string | null; created_at: string };
 type SellerOrder = {
   id: string;
@@ -25,6 +26,7 @@ type SellerOrder = {
   order_items: OrderItem[];
   order_events: OrderEvent[];
   order_payment_evidence: { id: string; storage_path: string; created_at: string }[];
+  supplier_order_fulfillments?: CJFulfillment[];
 };
 
 const statusLabels: Record<string, string> = {
@@ -93,7 +95,7 @@ export default function SellerOrders() {
     }
     setAuthorized(true);
     const { data, error: loadError, count } = await supabase.from('orders')
-      .select('*,order_items(*),order_events(id,event_type,note,created_at),order_payment_evidence(id,storage_path,created_at)', { count: 'exact' })
+      .select('*,order_items(*,products(vendor_product_sources(provider))),order_events(id,event_type,note,created_at),order_payment_evidence(id,storage_path,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)', { count: 'exact' })
       .eq('seller_id', auth.user.id)
       .order('created_at', { ascending: false })
       .range(0, 19);
@@ -109,7 +111,7 @@ export default function SellerOrders() {
     setLoadingMoreOrders(true);
     const from = orders.length;
     const { data, error: queryError } = await supabase.from('orders')
-      .select('*,order_items(*),order_events(id,event_type,note,created_at)')
+      .select('*,order_items(*,products(vendor_product_sources(provider))),order_events(id,event_type,note,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)')
       .eq('seller_id', orderOwnerId)
       .order('created_at', { ascending: false }).range(from, from + 19);
     if (queryError) setError(queryError.message);
@@ -136,13 +138,65 @@ export default function SellerOrders() {
     window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
   }
 
+  function hasCJProducts(order: SellerOrder) {
+    return (order.order_items ?? []).some((item) =>
+      item.products?.vendor_product_sources?.some((source) => source.provider === 'cjdropshipping')
+    );
+  }
+
+  async function submitCJOrder(order: SellerOrder) {
+    const { data, error: invokeError } = await supabase.functions.invoke('mercova-cj-supplier', {
+      body: { action: 'sync_paid_order', orderId: order.id },
+    });
+    if (invokeError) throw new Error(invokeError.message || 'CJ fulfillment service is unavailable.');
+    if (data?.error) throw new Error(String(data.error));
+    const submitted = Array.isArray(data?.orders) ? data.orders.filter((item: { status?: string }) => item.status === 'submitted') : [];
+    const references = submitted.map((item: { cjOrderNumber?: string }) => item.cjOrderNumber).filter(Boolean);
+    return references.length
+      ? 'CJ order created: ' + references.join(', ') + '. Open your CJ account to review the shipping cost, add the order to cart, confirm and pay. Mercova has not charged your CJ balance.'
+      : 'CJ order submission is already in progress. Refresh this order in a moment.';
+  }
+
   async function respondPayment(order: SellerOrder, confirm: boolean) {
     const suppliedNote = paymentDecisionNotes[order.id]?.trim() || '';
     if (!confirm && suppliedNote.length < 8) { setError('Enter a clear reason of at least 8 characters before rejecting this payment.'); return; }
     const note = suppliedNote || 'Seller confirmed receipt of the buyer payment.';
-    await run(order.id, async () => await supabase.rpc('respond_marketplace_payment', {
+    setBusyId(order.id);
+    setError('');
+    setNotice('');
+    const { error: paymentError } = await supabase.rpc('respond_marketplace_payment', {
       p_order_id: order.id, p_confirm: confirm, p_note: note,
-    }));
+    });
+    if (paymentError) {
+      setError(paymentError.message);
+    } else if (confirm && hasCJProducts(order)) {
+      try {
+        setNotice(await submitCJOrder(order));
+      } catch (caught) {
+        setError('Payment was confirmed, but CJ did not accept the fulfillment submission: ' + (caught instanceof Error ? caught.message : 'Unknown CJ error') + ' You can retry from the CJ fulfillment panel below.');
+      }
+    } else {
+      setNotice(confirm ? 'Payment confirmed. The order is ready for preparation.' : 'The payment report was rejected. The buyer can review the reason and report payment again.');
+    }
+    await loadOrders();
+    setBusyId('');
+  }
+
+  async function syncCJOrder(order: SellerOrder) {
+    if (order.payment_status !== 'confirmed' || !['paid', 'processing'].includes(order.status)) {
+      setError('Only confirmed, unshipped orders can be sent to CJ.');
+      return;
+    }
+    setBusyId(order.id);
+    setError('');
+    setNotice('');
+    try {
+      setNotice(await submitCJOrder(order));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'CJ fulfillment submission failed. Please retry.');
+    }
+    await loadOrders();
+    setBusyId('');
   }
 
   async function startProcessing(order: SellerOrder) {
@@ -230,6 +284,45 @@ export default function SellerOrders() {
               <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_300px]">
                 <div className="min-w-0">
                   <div className="space-y-2">{order.order_items.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl bg-[#fafafa] p-3"><div className="min-w-0"><p className="truncate text-xs font-extrabold">{item.product_name_snapshot}</p><p className="mt-1 text-[10px] text-[#888]">Qty {item.quantity}{item.product_sku_snapshot ? ' · SKU ' + item.product_sku_snapshot : ''}</p>{item.variant_snapshot?.label && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Option: {item.variant_snapshot.label}</p>}</div><p className="shrink-0 text-xs font-bold">{money(Number(item.line_total), order.currency)}</p></div>)}</div>
+                  {(hasCJProducts(order) || (order.supplier_order_fulfillments?.length ?? 0) > 0) && <section className="mt-4 rounded-xl border border-[#d71920]/20 bg-[#fffafa] p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div><p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">CJ DROPSHIPPING FULFILLMENT</p><p className="mt-1 text-xs leading-5 text-[#666]">Payment-confirmed CJ products are sent to the connected product-owner CJ account. The CJ order is created unpaid for the owner to review and process.</p></div>
+                      {order.payment_status === 'confirmed' && ['paid','processing'].includes(order.status) && <button disabled={busy} type="button" onClick={() => void syncCJOrder(order)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Sending…' : (order.supplier_order_fulfillments?.some((item) => item.status === 'failed') ? 'Retry CJ submission' : 'Send order to CJ')}</button>}
+                    </div>
+                    {(order.supplier_order_fulfillments ?? []).map((fulfillment) => <div key={fulfillment.id} className="mt-3 rounded-lg border border-black/[.06] bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-extrabold">{fulfillment.cj_order_number || 'CJ order · ' + fulfillment.from_country_code}</p><span className="rounded-full bg-[#f4f4f4] px-2.5 py-1 text-[9px] font-bold">{fulfillment.status === 'submitted' ? 'Created in CJ' : fulfillment.status === 'failed' ? 'Submission failed' : 'Submission in progress'}</span></div>
+                      {fulfillment.status === 'submitted' && <p className="mt-2 text-[10px] leading-5 text-[#666]">CJ status: {fulfillment.cj_order_status || 'CREATED'} · Shipping: {fulfillment.logistic_name || 'Selected by CJ'}{fulfillment.shipping_cost_usd != null ? ' · Est. freight 
+                  {order.status === 'payment_reported' && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-[10px] font-extrabold tracking-[.15em] text-amber-900">VERIFY BUYER PAYMENT</p><p className="mt-2 text-xs text-amber-900">Method: {methods[order.payment_method ?? ''] ?? order.payment_method}</p><p className="mt-1 break-all text-xs text-amber-900">Reference: {order.payment_reference || 'Not supplied'}</p><div className="mt-3 flex flex-wrap gap-2">{(order.order_payment_evidence ?? []).map((evidence) => <button key={evidence.id} type="button" onClick={() => void openPaymentEvidence(evidence.storage_path)} className="rounded-full border border-amber-300 bg-white px-3 py-2 text-[10px] font-bold text-amber-900">View buyer receipt ↗</button>)}</div><label className="mt-3 block text-[10px] font-bold text-amber-900">Verification note / rejection reason<textarea rows={2} maxLength={1000} value={paymentDecisionNotes[order.id] ?? ''} onChange={(event) => setPaymentDecisionNotes((current) => ({ ...current, [order.id]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-amber-200 bg-white px-3 py-2.5 text-xs font-normal" placeholder="Explain if you cannot verify the transfer." /></label><div className="mt-4 flex flex-wrap gap-2"><button disabled={busy} type="button" onClick={() => void respondPayment(order,true)} className="rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">Confirm payment received</button><button disabled={busy} type="button" onClick={() => void respondPayment(order,false)} className="rounded-full border border-amber-300 bg-white px-5 py-3 text-xs font-bold text-amber-900 disabled:opacity-50">Cannot verify payment</button></div><p className="mt-3 text-[10px] leading-5 text-amber-800">Only confirm after checking your actual bank account or payment channel. Mercova does not verify a transfer automatically.</p></div>}
+                  {order.status === 'paid' && <button disabled={busy} type="button" onClick={() => void startProcessing(order)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">Start preparing order</button>}
+                  {order.status === 'processing' && <form onSubmit={(event) => void shipOrder(event,order)} className="mt-4 rounded-xl border border-black/[.06] p-4"><p className="text-xs font-extrabold">Dispatch and tracking</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-[10px] font-bold">Delivery company<input required minLength={2} maxLength={100} value={shippingForm.carrier} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, carrier: event.target.value } }))} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" placeholder="e.g. GIG Logistics" /></label><label className="text-[10px] font-bold">Tracking number<input required minLength={3} maxLength={120} value={shippingForm.tracking} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, tracking: event.target.value } }))} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" /></label><label className="text-[10px] font-bold sm:col-span-2">Tracking URL (optional)<input type="url" value={shippingForm.url} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, url: event.target.value } }))} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" placeholder="https://..." /></label><label className="text-[10px] font-bold sm:col-span-2">Note to buyer (optional)<input value={shippingForm.note} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, note: event.target.value } }))} maxLength={1000} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" /></label></div><button disabled={busy} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Mark order as shipped'}</button></form>}
+                  {order.status === 'shipped' && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-blue-50 p-4"><div className="min-w-0 flex-1"><p className="text-xs font-extrabold text-blue-900">Shipment is in transit</p><p className="mt-1 text-[10px] text-blue-800">{order.tracking_carrier} · {order.tracking_number}</p></div><button disabled={busy} type="button" onClick={() => void markDelivered(order)} className="rounded-full bg-[#D71920] px-4 py-3 text-[10px] font-bold text-white disabled:opacity-50">Mark delivered</button></div>}
+                  {order.status === 'delivered' && <p className="mt-4 rounded-xl bg-green-50 p-4 text-xs leading-5 text-green-900">Marked delivered. The buyer must confirm receipt to complete the order and unlock verified reviews.</p>}
+                  {order.status === 'completed' && <p className="mt-4 rounded-xl bg-green-50 p-4 text-xs font-bold text-green-800">Completed — the buyer confirmed receipt.</p>}
+                  {order.status === 'disputed' && <div className="mt-4 rounded-xl bg-amber-50 p-4 text-xs leading-5 text-amber-900"><p>This order has been escalated to Mercova support. Do not continue fulfilment until the dispute is resolved.</p>{(order.order_payment_evidence ?? []).map((evidence) => <button key={evidence.id} type="button" onClick={() => void openPaymentEvidence(evidence.storage_path)} className="mt-2 mr-2 rounded-full border border-amber-300 bg-white px-3 py-2 text-[10px] font-bold">Review buyer receipt ↗</button>)}</div>}
+                  {order.status === 'cancelled' && <p className="mt-4 rounded-xl bg-[#f5f5f5] p-4 text-xs text-[#666]">Cancelled: {order.cancellation_reason || 'No reason supplied.'} · Payment state: {order.payment_status}</p>}
+                  {canCancel && <form onSubmit={(event) => void cancelOrder(event,order)} className="mt-4 flex flex-wrap items-end gap-2"><label className="min-w-[200px] flex-1 text-[10px] font-bold text-[#777]">Cancellation reason<input value={cancelReasons[order.id] ?? ''} onChange={(event) => setCancelReasons((current) => ({ ...current, [order.id]: event.target.value }))} maxLength={1000} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" placeholder="Reason for cancelling" /></label><button disabled={busy} className="rounded-full border border-red-200 px-4 py-2.5 text-[10px] font-bold text-[#D71920] disabled:opacity-50">Cancel and arrange refund</button></form>}
+                  {order.payment_status === 'refund_pending' && <form onSubmit={(event) => void confirmRefund(event,order)} className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-xs font-extrabold text-amber-900">Confirm direct refund</p><p className="mt-1 text-[10px] leading-5 text-amber-800">Send the refund to the buyer outside Mercova, then record the bank or payment reference here.</p><label className="mt-3 block text-[10px] font-bold">Refund reference<input required minLength={3} maxLength={120} value={refundReferences[order.id] ?? ''} onChange={(event) => setRefundReferences((current) => ({ ...current, [order.id]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-amber-200 bg-white px-3 py-2.5 text-xs" /></label><button disabled={busy} className="mt-3 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">Confirm refund sent</button></form>}
+                  <button type="button" onClick={() => setExpanded((current) => ({ ...current, [order.id]: !current[order.id] }))} className="mt-4 text-[10px] font-extrabold text-[#D71920]">{expanded[order.id] ? 'Hide details ↑' : 'View customer and activity details ↓'}</button>
+                  {expanded[order.id] && <div className="mt-3 grid gap-4 rounded-xl bg-[#fafafa] p-4 sm:grid-cols-2">
+                    <div><p className="text-xs font-extrabold">Delivery address</p><p className="mt-2 text-xs leading-6 text-[#666]">{order.shipping_address.full_name}<br />{order.shipping_address.phone}<br />{order.shipping_address.address_line1}<br />{order.shipping_address.address_line2}<br />{order.shipping_address.city}, {order.shipping_address.state}<br />{order.shipping_address.country}</p></div>
+                    <div><p className="text-xs font-extrabold">Order activity</p><div className="mt-2 space-y-2">{(order.order_events ?? []).map((event) => <div key={event.id} className="border-l-2 border-[#D71920]/30 pl-3"><p className="text-[10px] font-bold">{event.event_type.replace(/_/g,' ')}</p><p className="text-[9px] text-[#999]">{new Date(event.created_at).toLocaleString()}</p>{event.note && <p className="mt-1 text-[10px] leading-5 text-[#777]">{event.note}</p>}</div>)}</div></div>
+                  </div>}
+                </div>
+                <aside className="h-fit rounded-xl bg-[#fafafa] p-4 text-xs"><p className="font-extrabold">Buyer details</p><p className="mt-3 font-bold">{order.shipping_address.full_name}</p><p className="mt-1 text-[#777]">{order.shipping_address.phone}</p><p className="mt-3 leading-6 text-[#777]">{order.shipping_address.address_line1}<br />{order.shipping_address.address_line2}<br />{order.shipping_address.city}, {order.shipping_address.state}<br />{order.shipping_address.country}</p>{order.buyer_note && <div className="mt-4 border-t border-black/[.07] pt-3"><p className="font-extrabold">Buyer note</p><p className="mt-1 leading-5 text-[#777]">{order.buyer_note}</p></div>}</aside>
+              </div>
+            </article>;
+          })}</div>}
+        {orders.length < totalOrders && <div className="mt-8 text-center"><button type="button" onClick={() => void loadMoreOrders()} disabled={loadingMoreOrders} className="rounded-full border border-black/15 bg-white px-7 py-3 text-xs font-extrabold disabled:opacity-50">{loadingMoreOrders ? 'Loading orders…' : 'Load more orders'}</button><p className="mt-2 text-[10px] text-[#999]">Showing {orders.length} of {totalOrders} orders</p></div>}
+      </main>
+    </div>
+  );
+}
+ + Number(fulfillment.shipping_cost_usd).toFixed(2) : ''}{fulfillment.shipping_eta ? ' · ETA ' + fulfillment.shipping_eta : ''}</p>}
+                      {fulfillment.status === 'failed' && fulfillment.last_error && <p className="mt-2 text-[10px] leading-5 text-red-700">{fulfillment.last_error}</p>}
+                    </div>)}
+                    {['shipped','delivered','completed'].includes(order.status) && !(order.supplier_order_fulfillments?.length) && <p className="mt-3 text-[10px] leading-5 text-amber-800">This Mercova order is already marked as shipped. It was not automatically submitted to CJ to avoid creating a duplicate shipment. Check the CJ account before taking further action.</p>}
+                    <p className="mt-3 text-[10px] leading-5 text-[#888]">Important: CJ orders created by Mercova are not paid automatically. The owner must review the freight charge, add the order to cart, confirm and pay in CJ before CJ begins fulfillment.</p>
+                  </section>}
                   {order.status === 'payment_reported' && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="text-[10px] font-extrabold tracking-[.15em] text-amber-900">VERIFY BUYER PAYMENT</p><p className="mt-2 text-xs text-amber-900">Method: {methods[order.payment_method ?? ''] ?? order.payment_method}</p><p className="mt-1 break-all text-xs text-amber-900">Reference: {order.payment_reference || 'Not supplied'}</p><div className="mt-3 flex flex-wrap gap-2">{(order.order_payment_evidence ?? []).map((evidence) => <button key={evidence.id} type="button" onClick={() => void openPaymentEvidence(evidence.storage_path)} className="rounded-full border border-amber-300 bg-white px-3 py-2 text-[10px] font-bold text-amber-900">View buyer receipt ↗</button>)}</div><label className="mt-3 block text-[10px] font-bold text-amber-900">Verification note / rejection reason<textarea rows={2} maxLength={1000} value={paymentDecisionNotes[order.id] ?? ''} onChange={(event) => setPaymentDecisionNotes((current) => ({ ...current, [order.id]: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-amber-200 bg-white px-3 py-2.5 text-xs font-normal" placeholder="Explain if you cannot verify the transfer." /></label><div className="mt-4 flex flex-wrap gap-2"><button disabled={busy} type="button" onClick={() => void respondPayment(order,true)} className="rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">Confirm payment received</button><button disabled={busy} type="button" onClick={() => void respondPayment(order,false)} className="rounded-full border border-amber-300 bg-white px-5 py-3 text-xs font-bold text-amber-900 disabled:opacity-50">Cannot verify payment</button></div><p className="mt-3 text-[10px] leading-5 text-amber-800">Only confirm after checking your actual bank account or payment channel. Mercova does not verify a transfer automatically.</p></div>}
                   {order.status === 'paid' && <button disabled={busy} type="button" onClick={() => void startProcessing(order)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">Start preparing order</button>}
                   {order.status === 'processing' && <form onSubmit={(event) => void shipOrder(event,order)} className="mt-4 rounded-xl border border-black/[.06] p-4"><p className="text-xs font-extrabold">Dispatch and tracking</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-[10px] font-bold">Delivery company<input required minLength={2} maxLength={100} value={shippingForm.carrier} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, carrier: event.target.value } }))} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" placeholder="e.g. GIG Logistics" /></label><label className="text-[10px] font-bold">Tracking number<input required minLength={3} maxLength={120} value={shippingForm.tracking} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, tracking: event.target.value } }))} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" /></label><label className="text-[10px] font-bold sm:col-span-2">Tracking URL (optional)<input type="url" value={shippingForm.url} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, url: event.target.value } }))} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" placeholder="https://..." /></label><label className="text-[10px] font-bold sm:col-span-2">Note to buyer (optional)<input value={shippingForm.note} onChange={(event) => setShipping((current) => ({ ...current, [order.id]: { ...shippingForm, note: event.target.value } }))} maxLength={1000} className="mt-1.5 w-full rounded-lg border border-black/10 px-3 py-2.5 text-xs" /></label></div><button disabled={busy} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Mark order as shipped'}</button></form>}
