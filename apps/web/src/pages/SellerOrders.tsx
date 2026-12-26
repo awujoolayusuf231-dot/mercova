@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 
-type OrderItem = { id: string; product_name_snapshot: string; product_sku_snapshot: string | null; quantity: number; unit_price: number; line_total: number; variant_snapshot?: { label?: string; options?: Record<string, string> } | null; products?: { vendor_product_sources?: { provider: string }[] | null } | null };
+type OrderItem = { id: string; product_variant_id?: string | null; product_name_snapshot: string; product_sku_snapshot: string | null; quantity: number; unit_price: number; line_total: number; variant_snapshot?: { label?: string; options?: Record<string, string> } | null; products?: { vendor_product_sources?: { provider: string }[] | null; product_variants?: { id: string; external_variant_id: string | null; sku: string | null; variant_label: string; option_values: Record<string, string>; is_active: boolean }[] | null } | null };
 type CJFulfillment = { id: string; provider: string; status: string; from_country_code: string; cj_order_number: string | null; cj_order_status: string | null; logistic_name: string | null; shipping_cost_usd: number | null; shipping_eta: string | null; last_error: string | null; attempt_count: number; submitted_at: string | null };
 type OrderEvent = { id: string; event_type: string; note: string | null; created_at: string };
 type SellerOrder = {
@@ -66,6 +66,7 @@ export default function SellerOrders() {
   const [cancelReasons, setCancelReasons] = useState<Record<string, string>>({});
   const [refundReferences, setRefundReferences] = useState<Record<string, string>>({});
   const [paymentDecisionNotes, setPaymentDecisionNotes] = useState<Record<string, string>>({});
+  const [variantChoices, setVariantChoices] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const loadOrders = useCallback(async () => {
@@ -95,12 +96,26 @@ export default function SellerOrders() {
     }
     setAuthorized(true);
     const { data, error: loadError, count } = await supabase.from('orders')
-      .select('*,order_items(*,products(vendor_product_sources(provider))),order_events(id,event_type,note,created_at),order_payment_evidence(id,storage_path,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)', { count: 'exact' })
+      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),order_payment_evidence(id,storage_path,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)', { count: 'exact' })
       .eq('seller_id', auth.user.id)
       .order('created_at', { ascending: false })
       .range(0, 19);
-    if (loadError) setError(loadError.message);
-    else { setOrders((data ?? []) as unknown as SellerOrder[]); setTotalOrders(count ?? data?.length ?? 0); }
+    if (loadError) {
+      setError('Orders could not be loaded: ' + loadError.message);
+      setOrders([]);
+      setTotalOrders(0);
+    } else {
+      const rows = (data ?? []).map((raw: any) => ({
+        ...raw,
+        shipping_address: raw.shipping_address && typeof raw.shipping_address === 'object' ? raw.shipping_address : {},
+        order_items: Array.isArray(raw.order_items) ? raw.order_items : [],
+        order_events: Array.isArray(raw.order_events) ? raw.order_events : [],
+        order_payment_evidence: Array.isArray(raw.order_payment_evidence) ? raw.order_payment_evidence : [],
+        supplier_order_fulfillments: Array.isArray(raw.supplier_order_fulfillments) ? raw.supplier_order_fulfillments : [],
+      })) as SellerOrder[];
+      setOrders(rows);
+      setTotalOrders(count ?? rows.length);
+    }
     setLoading(false);
   }, []);
 
@@ -111,11 +126,20 @@ export default function SellerOrders() {
     setLoadingMoreOrders(true);
     const from = orders.length;
     const { data, error: queryError } = await supabase.from('orders')
-      .select('*,order_items(*,products(vendor_product_sources(provider))),order_events(id,event_type,note,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)')
+      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)')
       .eq('seller_id', orderOwnerId)
       .order('created_at', { ascending: false }).range(from, from + 19);
-    if (queryError) setError(queryError.message);
-    else setOrders((current) => [...current, ...((data ?? []) as unknown as SellerOrder[])]);
+    if (queryError) setError('More orders could not be loaded: ' + queryError.message);
+    else {
+      const rows = (data ?? []).map((raw: any) => ({
+        ...raw,
+        shipping_address: raw.shipping_address && typeof raw.shipping_address === 'object' ? raw.shipping_address : {},
+        order_items: Array.isArray(raw.order_items) ? raw.order_items : [],
+        order_events: Array.isArray(raw.order_events) ? raw.order_events : [],
+        supplier_order_fulfillments: Array.isArray(raw.supplier_order_fulfillments) ? raw.supplier_order_fulfillments : [],
+      })) as SellerOrder[];
+      setOrders((current) => [...current, ...rows]);
+    }
     setLoadingMoreOrders(false);
   }
 
@@ -155,6 +179,24 @@ export default function SellerOrders() {
     return references.length
       ? 'CJ order created: ' + references.join(', ') + '. Open your CJ account to review the shipping cost, add the order to cart, confirm and pay. Mercova has not charged your CJ balance.'
       : 'CJ order submission is already in progress. Refresh this order in a moment.';
+  }
+
+  async function saveCJVariant(order: SellerOrder, item: OrderItem) {
+    const variantId = variantChoices[item.id] || '';
+    if (!variantId) { setError('Choose the exact product option confirmed with the buyer before saving.'); return; }
+    setBusyId(order.id);
+    setError('');
+    setNotice('');
+    const { error: variantError } = await supabase.rpc('set_cj_order_item_variant', {
+      p_order_item_id: item.id,
+      p_product_variant_id: variantId,
+    });
+    if (variantError) setError('The product option could not be saved: ' + variantError.message);
+    else {
+      setNotice('The buyer-confirmed CJ product option has been saved to this order.');
+      await loadOrders();
+    }
+    setBusyId('');
   }
 
   async function respondPayment(order: SellerOrder, confirm: boolean) {
@@ -283,10 +325,21 @@ export default function SellerOrders() {
               </div>
               <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_300px]">
                 <div className="min-w-0">
-                  <div className="space-y-2">{order.order_items.map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-xl bg-[#fafafa] p-3"><div className="min-w-0"><p className="truncate text-xs font-extrabold">{item.product_name_snapshot}</p><p className="mt-1 text-[10px] text-[#888]">Qty {item.quantity}{item.product_sku_snapshot ? ' · SKU ' + item.product_sku_snapshot : ''}</p>{item.variant_snapshot?.label && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Option: {item.variant_snapshot.label}</p>}</div><p className="shrink-0 text-xs font-bold">{money(Number(item.line_total), order.currency)}</p></div>)}</div>
+                  <div className="space-y-2">{(order.order_items ?? []).map((item) => {
+                    const isCJItem = item.products?.vendor_product_sources?.some((source) => source.provider === 'cjdropshipping') ?? false;
+                    const options = (item.products?.product_variants ?? []).filter((variant) => variant.is_active && Boolean(variant.external_variant_id));
+                    return <div key={item.id} className="rounded-xl bg-[#fafafa] p-3">
+                      <div className="flex items-center justify-between gap-3"><div className="min-w-0"><p className="truncate text-xs font-extrabold">{item.product_name_snapshot}</p><p className="mt-1 text-[10px] text-[#888]">Qty {item.quantity}{item.product_sku_snapshot ? ' · SKU ' + item.product_sku_snapshot : ''}</p>{item.variant_snapshot?.label && <p className="mt-1 text-[10px] font-bold text-[#D71920]">Option: {item.variant_snapshot.label}</p>}</div><p className="shrink-0 text-xs font-bold">{money(Number(item.line_total), order.currency)}</p></div>
+                      {isCJItem && !item.product_variant_id && <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                        <p className="text-[10px] font-extrabold text-amber-900">CJ OPTION NEEDS CONFIRMATION</p>
+                        <p className="mt-1 text-[10px] leading-5 text-amber-900">This order was placed before the CJ options were available on the listing. Confirm the exact colour/option with the buyer before choosing it here. Mercova will not guess the variant.</p>
+                        {options.length > 0 ? <div className="mt-2 flex flex-wrap items-end gap-2"><label className="min-w-[180px] flex-1 text-[10px] font-bold text-amber-900">Buyer-confirmed option<select value={variantChoices[item.id] ?? ''} onChange={(event) => setVariantChoices((current) => ({ ...current, [item.id]: event.target.value }))} className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2.5 text-xs"><option value="">Choose confirmed option</option>{options.map((variant) => <option key={variant.id} value={variant.id}>{variant.variant_label}{variant.sku ? ' · ' + variant.sku : ''}</option>)}</select></label><button type="button" disabled={busy} onClick={() => void saveCJVariant(order,item)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">Save option</button></div> : <p className="mt-2 text-[10px] text-red-700">No active CJ variant mapping is available. Refresh the CJ listing before confirming payment.</p>}
+                      </div>}
+                    </div>;
+                  })}</div>
                   {(hasCJProducts(order) || (order.supplier_order_fulfillments?.length ?? 0) > 0) && <section className="mt-4 rounded-xl border border-[#d71920]/20 bg-[#fffafa] p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div><p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">CJ DROPSHIPPING FULFILLMENT</p><p className="mt-1 text-xs leading-5 text-[#666]">Payment-confirmed CJ products are sent to the connected product-owner CJ account. The CJ order is created unpaid for the owner to review and process.</p></div>
+                      <div><p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">CJ DROPSHIPPING FULFILLMENT</p><p className="mt-1 text-xs leading-5 text-[#666]">Payment-confirmed CJ products are sent to the connected product-owner CJ account. The CJ order is created unpaid for the owner to review and process.</p>{order.payment_status !== 'confirmed' && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[10px] font-bold text-amber-900">Awaiting your payment verification. CJ submission starts only after you confirm that the buyer's payment has actually arrived.</p>}</div>
                       {order.payment_status === 'confirmed' && ['paid','processing'].includes(order.status) && (order.supplier_order_fulfillments?.some((item) => item.status !== 'submitted') ?? true) && <button disabled={busy} type="button" onClick={() => void syncCJOrder(order)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Sending…' : (order.supplier_order_fulfillments?.some((item) => item.status === 'failed') ? 'Retry CJ submission' : 'Send order to CJ')}</button>}
                     </div>
                     {(order.supplier_order_fulfillments ?? []).map((fulfillment) => <div key={fulfillment.id} className="mt-3 rounded-lg border border-black/[.06] bg-white p-3">
