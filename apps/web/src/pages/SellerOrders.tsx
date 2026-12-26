@@ -51,6 +51,30 @@ const money = (amount: number, currency: string) => {
   catch { return Number(amount).toLocaleString('en-NG') + ' ' + currency; }
 };
 
+// PostgREST may return a nested relationship as one object (one-to-one)
+// or an array (one-to-many). Normalize both shapes before rendering.
+function asRelationArray<T>(value: T | T[] | null | undefined): T[] {
+  if (Array.isArray(value)) return value;
+  return value == null ? [] : [value];
+}
+
+function normalizeOrderItems(value: unknown): OrderItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((raw: any) => {
+    const relatedProduct = Array.isArray(raw?.products) ? raw.products[0] : raw?.products;
+    return {
+      ...raw,
+      products: relatedProduct && typeof relatedProduct === 'object'
+        ? {
+            ...relatedProduct,
+            vendor_product_sources: asRelationArray(relatedProduct.vendor_product_sources),
+            product_variants: asRelationArray(relatedProduct.product_variants),
+          }
+        : null,
+    } as OrderItem;
+  });
+}
+
 export default function SellerOrders() {
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
@@ -108,7 +132,7 @@ export default function SellerOrders() {
       const rows = (data ?? []).map((raw: any) => ({
         ...raw,
         shipping_address: raw.shipping_address && typeof raw.shipping_address === 'object' ? raw.shipping_address : {},
-        order_items: Array.isArray(raw.order_items) ? raw.order_items : [],
+        order_items: normalizeOrderItems(raw.order_items),
         order_events: Array.isArray(raw.order_events) ? raw.order_events : [],
         order_payment_evidence: Array.isArray(raw.order_payment_evidence) ? raw.order_payment_evidence : [],
         supplier_order_fulfillments: Array.isArray(raw.supplier_order_fulfillments) ? raw.supplier_order_fulfillments : [],
@@ -134,7 +158,7 @@ export default function SellerOrders() {
       const rows = (data ?? []).map((raw: any) => ({
         ...raw,
         shipping_address: raw.shipping_address && typeof raw.shipping_address === 'object' ? raw.shipping_address : {},
-        order_items: Array.isArray(raw.order_items) ? raw.order_items : [],
+        order_items: normalizeOrderItems(raw.order_items),
         order_events: Array.isArray(raw.order_events) ? raw.order_events : [],
         supplier_order_fulfillments: Array.isArray(raw.supplier_order_fulfillments) ? raw.supplier_order_fulfillments : [],
       })) as SellerOrder[];
