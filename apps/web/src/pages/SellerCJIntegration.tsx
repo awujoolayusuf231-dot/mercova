@@ -232,6 +232,26 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         ...imageList(item.image_url),
         ...variants.map((variant) => variant.image_url).filter((url): url is string => Boolean(url)),
       ])].slice(0, 20);
+
+      // Validate Nigeria delivery before a CJ-sourced draft can be created.
+      // The buyer's postcode and final freight are still recalculated at fulfilment.
+      const shippingQuote = await invokeSupplier<{
+        destinationCountryCode: string;
+        shippingCostUSD: number;
+        logisticName: string;
+        shippingEta: string;
+        quotedAt: string;
+        expiresAt: string;
+        variantQuotes: unknown[];
+      }>({
+        action: 'quote_product_shipping',
+        catalogueItemId: item.id,
+        destinationCountryCode: 'NG',
+      });
+      if (!Number.isFinite(shippingQuote.shippingCostUSD) || shippingQuote.shippingCostUSD <= 0) {
+        throw new Error('CJ did not return a valid shipping estimate to Nigeria. Choose another product or warehouse.');
+      }
+
       const { data: product, error: productError } = await supabase.from('products').insert({
         owner_id: authData.user.id,
         created_by: authData.user.id,
@@ -250,11 +270,11 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         external_image_url: images[0] || item.image_url,
         shipping_mode: shippingMode,
         shipping_fee: flatShippingFee,
-        shipping_country_code: null,
-        shipping_method: null,
-        shipping_eta: null,
-        shipping_quote_updated_at: null,
-        shipping_quote_expires_at: null,
+        shipping_country_code: shippingQuote.destinationCountryCode,
+        shipping_method: shippingQuote.logisticName,
+        shipping_eta: shippingQuote.shippingEta || null,
+        shipping_quote_updated_at: shippingQuote.quotedAt,
+        shipping_quote_expires_at: shippingQuote.expiresAt,
       }).select('id').single();
       if (productError || !product) throw productError ?? new Error('Mercova could not create this product draft.');
       productId = product.id;
@@ -276,14 +296,14 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         auto_update_price: autoUpdatePrice,
         variant_data: item.variant_data ?? [],
         shipping_mode: shippingMode,
-        shipping_cost_usd: 0,
-        shipping_country_code: null,
-        shipping_method: null,
-        shipping_eta: null,
-        shipping_quotes: [],
+        shipping_cost_usd: shippingQuote.shippingCostUSD,
+        shipping_country_code: shippingQuote.destinationCountryCode,
+        shipping_method: shippingQuote.logisticName,
+        shipping_eta: shippingQuote.shippingEta || null,
+        shipping_quotes: shippingQuote.variantQuotes,
         shipping_postal_code: null,
-        shipping_quote_updated_at: null,
-        shipping_quote_expires_at: null,
+        shipping_quote_updated_at: shippingQuote.quotedAt,
+        shipping_quote_expires_at: shippingQuote.expiresAt,
       });
       if (sourceError) throw sourceError;
       let imageNotice = '';
