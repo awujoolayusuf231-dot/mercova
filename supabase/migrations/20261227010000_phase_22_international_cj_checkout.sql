@@ -1,6 +1,18 @@
 -- International-only CJ checkout with server-calculated, destination-specific freight.
 -- Manual Mercova listings continue using the existing nationwide shipping settings.
 
+alter table public.products
+  add column if not exists source_provider text;
+alter table public.products
+  drop constraint if exists products_source_provider_valid,
+  add constraint products_source_provider_valid
+    check (source_provider is null or source_provider in ('cjdropshipping'));
+update public.products p
+set source_provider = 'cjdropshipping'
+from public.vendor_product_sources s
+where s.product_id = p.id and s.provider = 'cjdropshipping';
+
+
 -- Normalize existing CJ listings so old seller-entered Nigeria shipping settings
 -- cannot conflict with the new live, destination-specific international quote.
 update public.products p
