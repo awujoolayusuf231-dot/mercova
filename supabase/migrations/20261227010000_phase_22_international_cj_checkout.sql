@@ -39,6 +39,8 @@ begin
 end;
 $function$;
 
+revoke all on function public.sync_cj_product_source_marker() from public, anon, authenticated;
+
 drop trigger if exists vendor_product_sources_sync_cj_marker on public.vendor_product_sources;
 create trigger vendor_product_sources_sync_cj_marker
 after insert or update of provider, product_id on public.vendor_product_sources
