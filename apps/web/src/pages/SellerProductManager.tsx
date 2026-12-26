@@ -61,7 +61,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setError('');
     const [productsResult, categoriesResult] = await Promise.all([
       supabase.from('products')
-        .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)', { count: 'exact' })
+        .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quotes,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)', { count: 'exact' })
         .eq('owner_id', ownerId).order('created_at', { ascending: false }).range(0, 23),
       supabase.from('categories').select('id,name').eq('is_active', true).order('sort_order'),
     ]);
@@ -79,7 +79,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setLoadingMore(true);
     const from = items.length;
     const { data, error: queryError } = await supabase.from('products')
-      .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)')
+      .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quotes,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)')
       .eq('owner_id', ownerId).order('created_at', { ascending: false }).range(from, from + 23);
     if (queryError) setError(queryError.message);
     else setItems((current) => [...current, ...((data ?? []) as unknown as ProductRow[])]);
