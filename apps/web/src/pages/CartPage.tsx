@@ -136,13 +136,24 @@ export default function CartPage() {
       },
       p_buyer_note: buyerNote.trim() || null,
     };
-    let checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
-    if (checkoutResult.error?.code === '23505') {
-      checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
-    }
-    const { data, error: checkoutError } = checkoutResult;
+    const { data, error: checkoutError } = await supabase.functions.invoke('mercova-cj-supplier', {
+      body: {
+        action: 'create_checkout_orders',
+        checkoutId,
+        items: checkoutPayload.p_items,
+        shippingAddress: checkoutPayload.p_shipping_address,
+        buyerNote: checkoutPayload.p_buyer_note,
+      },
+    });
     if (checkoutError) {
-      setError(checkoutError.message);
+      let message = checkoutError.message;
+      try {
+        const responseBody = await checkoutError.context?.json();
+        if (typeof responseBody?.error === 'string') message = responseBody.error;
+      } catch {
+        // Keep the function error message when its response body is unavailable.
+      }
+      setError(message);
       setBusy(false);
       return;
     }
