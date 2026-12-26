@@ -274,6 +274,36 @@ async function refreshExchangeRate(admin: ReturnType<typeof createClient>, owner
   return { baseCurrency: "USD", quoteCurrency: "NGN", rate, rateDate, fetchedAt, stale, autoUpdatedProducts };
 }
 
+async function currentFreightExchangeRate(admin: ReturnType<typeof createClient>): Promise<number> {
+  const { data: cached, error } = await admin.from("supplier_exchange_rates")
+    .select("rate,rate_date").eq("base_currency", "USD").eq("quote_currency", "NGN").maybeSingle();
+  if (error) throw new Error("Could not read Mercova's USD/NGN exchange rate.");
+  const today = new Date().toISOString().slice(0, 10);
+  let rate = Number(cached?.rate ?? 0);
+  if (!cached || String(cached.rate_date ?? "") < today) {
+    try {
+      const response = await fetch("https://open.er-api.com/v6/latest/USD", { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("Exchange-rate provider returned HTTP " + response.status + ".");
+      const payload = asRecord(await response.json());
+      const rates = asRecord(payload.rates);
+      const freshRate = Number(rates.NGN);
+      if (payload.result !== "success" || !Number.isFinite(freshRate) || freshRate <= 0) {
+        throw new Error("Exchange-rate provider returned an invalid USD/NGN rate.");
+      }
+      rate = freshRate;
+      const { error: saveError } = await admin.from("supplier_exchange_rates").upsert({
+        base_currency: "USD", quote_currency: "NGN", rate, rate_date: today,
+        provider: "open.er-api.com", fetched_at: new Date().toISOString(),
+      }, { onConflict: "base_currency,quote_currency" });
+      if (saveError) throw new Error("The current freight exchange rate could not be saved.");
+    } catch (caught) {
+      if (!cached || !Number.isFinite(rate) || rate <= 0) throw caught;
+    }
+  }
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error("Mercova's USD/NGN exchange rate is unavailable.");
+  return rate;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return response({ error: "Method not allowed." }, 405);
@@ -400,11 +430,7 @@ Deno.serve(async (req: Request) => {
 
         let exchangeRate = exchangeRateBySeller.get(sellerId);
         if (!exchangeRate) {
-          const refreshedRate = await refreshExchangeRate(admin, sellerId);
-          exchangeRate = Number(refreshedRate.rate);
-          if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
-            throw new Error("Mercova's USD/NGN exchange rate is unavailable. Please try checkout again later.");
-          }
+          exchangeRate = await currentFreightExchangeRate(admin);
           exchangeRateBySeller.set(sellerId, exchangeRate);
         }
         const shippingNgn = Math.ceil((shippingUsd * exchangeRate) * 100) / 100;
