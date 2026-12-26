@@ -789,6 +789,7 @@ Deno.serve(async (req: Request) => {
       const destinationCode = countryCodeForCJ(address.country_code || address.countryCode || address.country);
       const countryName = String(address.country ?? "").trim().slice(0, 50);
       const postalCode = String(address.postal_code ?? address.postalCode ?? address.zip ?? "").trim().slice(0, 20);
+      if (destinationCode === "NG") throw new Error("CJ Dropshipping products are available for international delivery only. This order cannot be submitted to a Nigerian address.");
       if (!postalCode) throw new Error("The buyer's delivery postcode is required before submitting this order to CJ.");
       const variantRows = productVariants ?? [];
       const groupedLines = new Map<string, { products: Json[]; itemCount: number }>();
