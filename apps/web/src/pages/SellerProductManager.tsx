@@ -135,6 +135,10 @@ export default function SellerProductManager({ ownerId, onChanged }: {
       }
       const shippingFee = source.shipping_mode === 'separate'
         ? Math.ceil((Number(quote.shippingCostUSD) * Number(source.exchange_rate)) / 10) * 10 : 0;
+      const minimumManualPrice = (Number(source.source_price) + (source.shipping_mode === 'included' ? Number(quote.shippingCostUSD) : 0)) * Number(source.exchange_rate);
+      if (!source.auto_update_price && source.shipping_mode === 'included' && Number(editing.price) < minimumManualPrice) {
+        throw new Error('The refreshed included-shipping quote is higher than this manual selling price. Increase the product price, then refresh shipping again.');
+      }
       const nextPrice = source.auto_update_price
         ? Math.ceil(((Number(source.source_price) + (source.shipping_mode === 'included' ? Number(quote.shippingCostUSD) : 0)) * Number(source.exchange_rate) * (1 + Number(source.margin_percent) / 100)) / 10) * 10
         : editing.price;
@@ -206,6 +210,10 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     if (numericStock !== null && (!Number.isInteger(numericStock) || numericStock < 0)) { setError('Stock must be a whole number of zero or more.'); return; }
     const source = editing.vendor_product_sources?.[0];
     if (source && (!Number.isFinite(numericMargin) || numericMargin < 0 || numericMargin > 1000)) { setError('Margin must be between 0 and 1000 percent.'); return; }
+    if (source && !autoPrice) {
+      const minimumCost = (Number(source.source_price) + (source.shipping_mode === 'included' ? Number(source.shipping_cost_usd ?? 0) : 0)) * Number(source.exchange_rate);
+      if (numericPrice < minimumCost) { setError('Your manual selling price cannot be lower than supplier cost' + (source.shipping_mode === 'included' ? ' plus included shipping' : '') + '.'); return; }
+    }
     setBusy(true);
     const finalPrice = source && autoPrice
       ? Math.ceil(((Number(source.source_price) + (source.shipping_mode === 'included' ? Number(source.shipping_cost_usd ?? 0) : 0)) * Number(source.exchange_rate) * (1 + numericMargin / 100)) / 10) * 10
