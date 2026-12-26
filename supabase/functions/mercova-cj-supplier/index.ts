@@ -551,9 +551,9 @@ Deno.serve(async (req: Request) => {
       if (!groupedLines.size) return response({ error: "No CJ Dropshipping product mappings were found for this order. Check that the products were imported from the connected CJ account." }, 422);
 
       const address = asRecord(order.shipping_address);
-      const destinationCode = countryCodeForCJ(address.country_code ?? address.countryCode ?? address.country);
+      const destinationCode = countryCodeForCJ(address.country_code || address.countryCode || address.country);
       const customerName = String(address.full_name ?? address.name ?? "").trim().slice(0, 50);
-      const addressLine1 = String(address.address_line1 ?? address.address ?? "").trim().slice(0, 500);
+      const addressLine1 = String(address.address_line1 ?? address.address ?? address.street ?? "").trim().slice(0, 500);
       const city = String(address.city ?? "").trim().slice(0, 50);
       const countryName = String(address.country ?? "").trim().slice(0, 50);
       const phone = String(address.phone ?? "").trim().slice(0, 20);
@@ -630,7 +630,7 @@ Deno.serve(async (req: Request) => {
             startCountryCode: origin,
             endCountryCode: destinationCode,
             products: group.products.map((product) => ({ vid: product.vid, quantity: product.quantity })),
-            ...(typeof address.postal_code === "string" ? { zip: address.postal_code.slice(0, 20) } : {}),
+            ...(typeof (address.postal_code ?? address.postalCode ?? address.zip) === "string" ? { zip: String(address.postal_code ?? address.postalCode ?? address.zip).slice(0, 20) } : {}),
           });
           const freightOptions = Array.isArray(freightPayload.data) ? freightPayload.data.map(asRecord)
             .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
@@ -651,13 +651,13 @@ Deno.serve(async (req: Request) => {
             orderNumber: cjOrderNumber,
             shippingCountryCode: destinationCode,
             shippingCountry: countryName,
-            shippingProvince: String(address.state ?? "").trim().slice(0, 50),
+            shippingProvince: String(address.state ?? address.province ?? "").trim().slice(0, 50),
             shippingCity: city,
             shippingPhone: phone,
             shippingCustomerName: customerName,
             shippingAddress: addressLine1,
-            shippingAddress2: String(address.address_line2 ?? "").trim().slice(0, 500),
-            ...(typeof address.postal_code === "string" && address.postal_code.trim() ? { shippingZip: address.postal_code.trim().slice(0, 20) } : {}),
+            shippingAddress2: String(address.address_line2 ?? address.address2 ?? "").trim().slice(0, 500),
+            ...(typeof (address.postal_code ?? address.postalCode ?? address.zip) === "string" && String(address.postal_code ?? address.postalCode ?? address.zip).trim() ? { shippingZip: String(address.postal_code ?? address.postalCode ?? address.zip).trim().slice(0, 20) } : {}),
             remark: ("Mercova order " + mercovaOrderNumber).slice(0, 500),
             logisticName,
             fromCountryCode: origin,
@@ -667,8 +667,9 @@ Deno.serve(async (req: Request) => {
           };
           const createdPayload = await cjRequest("/shopping/order/createOrderV3", token, createPayload);
           const created = asRecord(createdPayload.data);
-          const cjOrderId = created.orderId == null ? null : String(created.orderId);
-          const cjOrderNum = String(created.orderNum ?? created.orderNumber ?? cjOrderNumber);
+          const cjOrderIdValue = created.orderId ?? created.cjOrderId ?? created.orderCode ?? null;
+          const cjOrderId = cjOrderIdValue == null ? null : String(cjOrderIdValue);
+          const cjOrderNum = String(created.orderNum ?? created.orderNumber ?? created.orderCode ?? cjOrderNumber);
           const cjOrderStatus = String(created.orderStatus ?? "CREATED");
           const submittedAt = new Date().toISOString();
           const { error: saveError } = await admin.from("supplier_order_fulfillments").update({
