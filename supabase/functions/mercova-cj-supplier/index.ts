@@ -317,6 +317,7 @@ Deno.serve(async (req: Request) => {
       if (productsError) throw new Error("Could not load the products in your cart.");
       const productById = new Map((products ?? []).map((product) => [product.id, product]));
       const cjQuotes: Json[] = [];
+      const exchangeRateBySeller = new Map<string, number>();
 
       for (const line of items) {
         const productId = String(line.product_id ?? "");
@@ -391,16 +392,21 @@ Deno.serve(async (req: Request) => {
         const shippingUsd = Number(best.totalPostageFee ?? best.logisticPrice ?? best.wrapPostage ?? 0);
         if (!Number.isFinite(shippingUsd) || shippingUsd <= 0) throw new Error("CJ returned an invalid international delivery price.");
 
-        const { data: rateRow, error: rateError } = await admin.from("supplier_exchange_rates")
-          .select("rate,rate_date").eq("base_currency", "USD").eq("quote_currency", "NGN").maybeSingle();
-        if (rateError || !rateRow || !Number.isFinite(Number(rateRow.rate)) || Number(rateRow.rate) <= 0) {
-          throw new Error("Mercova's USD/NGN exchange rate is unavailable. Please try checkout again later.");
+        const sellerId = String(source.owner_id);
+        let exchangeRate = exchangeRateBySeller.get(sellerId);
+        if (!exchangeRate) {
+          const refreshedRate = await refreshExchangeRate(admin, sellerId);
+          exchangeRate = Number(refreshedRate.rate);
+          if (!Number.isFinite(exchangeRate) || exchangeRate <= 0) {
+            throw new Error("Mercova's USD/NGN exchange rate is unavailable. Please try checkout again later.");
+          }
+          exchangeRateBySeller.set(sellerId, exchangeRate);
         }
-        const shippingNgn = Math.ceil((shippingUsd * Number(rateRow.rate)) * 100) / 100;
+        const shippingNgn = Math.ceil((shippingUsd * exchangeRate) * 100) / 100;
         cjQuotes.push({
           product_id: productId, variant_id: variantId, quantity,
           shipping_unit_price: shippingNgn, shipping_line_total: shippingNgn,
-          shipping_cost_usd: shippingUsd, exchange_rate: Number(rateRow.rate),
+          shipping_cost_usd: shippingUsd, exchange_rate: exchangeRate,
           logistic_name: String(best.logisticName).slice(0, 100),
           shipping_eta: String(best.logisticAging ?? "").slice(0, 80),
           origin_country_code: origin, destination_country_code: destinationCode,
