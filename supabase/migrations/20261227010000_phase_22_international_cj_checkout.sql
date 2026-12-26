@@ -17,7 +17,7 @@ where s.product_id = p.id and s.provider = 'cjdropshipping';
 -- Normalize existing CJ listings so old seller-entered Nigeria shipping settings
 -- cannot conflict with the new live, destination-specific international quote.
 update public.products p
-set shipping_mode = 'separate',
+set shipping_mode = 'seller_arranged',
     shipping_fee = 0,
     shipping_country_code = null,
     shipping_method = 'CJ live international quote',
@@ -28,7 +28,7 @@ from public.vendor_product_sources s
 where s.product_id = p.id and s.provider = 'cjdropshipping';
 
 update public.vendor_product_sources
-set shipping_mode = 'separate',
+set shipping_mode = 'seller_arranged',
     shipping_cost_usd = 0,
     shipping_country_code = null,
     shipping_postal_code = null,
