@@ -446,7 +446,7 @@ Deno.serve(async (req: Request) => {
       const destinationCode = countryCodeForCJ(input.destinationCountryCode);
       const postalCode = typeof input.postalCode === "string" ? input.postalCode.trim().slice(0, 20) : "";
       if (!itemId) return response({ error: "Choose a saved CJ catalogue product first." }, 400);
-      if (postalCode && !/^[0-9\\s\\-.,/#]+$/.test(postalCode)) return response({ error: "The destination postcode contains unsupported characters." }, 400);
+      if (postalCode && !/^[0-9\s\-.,/#]+$/.test(postalCode)) return response({ error: "The destination postcode contains unsupported characters." }, 400);
       const { data: catalogueItem, error: catalogueError } = await admin.from("vendor_supplier_catalogue_items")
         .select("id,owner_id,external_product_id,title,variant_data")
         .eq("id", itemId).eq("owner_id", ownerId).eq("provider", "cjdropshipping").maybeSingle();
