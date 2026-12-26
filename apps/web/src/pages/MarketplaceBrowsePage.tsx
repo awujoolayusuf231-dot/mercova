@@ -10,7 +10,6 @@ type Product = {
   categories: { name: string; slug: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
   source_provider: string | null;
-  vendor_product_sources: { provider: string }[];
 };
 type Store = { owner_id: string; store_name: string; slug: string };
 const PAGE_SIZE = 24;
