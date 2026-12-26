@@ -131,16 +131,16 @@ function countryCodeForCJ(value: unknown): string {
   return code;
 }
 
-function variantOriginCode(variant: Json): string {
+function variantOriginCode(variant: Json): string | null {
   const rawInventories = variant.inventories;
   const inventories = Array.isArray(rawInventories)
     ? rawInventories.map(asRecord)
     : rawInventories && typeof rawInventories === "object"
       ? [asRecord(rawInventories)]
       : [];
-  const available = inventories.find((item) => Number(item.inventoryNum ?? item.totalInventory ?? item.quantity ?? 0) > 0) ?? inventories[0];
+  const available = inventories.find((item) => Number(item.cjInventory ?? item.totalInventory ?? item.inventoryNum ?? item.quantity ?? 0) > 0) ?? inventories[0];
   const candidate = available?.countryCode ?? available?.country ?? variant.countryCode;
-  return typeof candidate === "string" && /^[A-Z]{2}$/i.test(candidate.trim()) ? candidate.trim().toUpperCase() : "CN";
+  return typeof candidate === "string" && /^[A-Z]{2}$/i.test(candidate.trim()) ? candidate.trim().toUpperCase() : null;
 }
 
 async function requireSeller(admin: ReturnType<typeof createClient>, userId: string, requireActiveSubscription: boolean) {
@@ -463,16 +463,21 @@ Deno.serve(async (req: Request) => {
           .eq("owner_id", ownerId).eq("provider", "cjdropshipping").in("product_id", productIds),
         admin.from("product_variants")
           .select("id,product_id,external_variant_id,sku,variant_label")
-          .in("product_id", productIds).eq("is_active", true),
+          .in("product_id", productIds),
       ]);
       if (sourceError) throw new Error("Could not load the CJ product mappings for this order.");
       if (variantError) throw new Error("Could not load the selected product options for CJ fulfillment.");
 
       const sourceByProduct = new Map((sources ?? []).map((source) => [source.product_id, source]));
+      const cjItems = (orderItems ?? []).filter((item) => item.product_id && sourceByProduct.has(item.product_id));
+      if (!cjItems.length) return response({ error: "No CJ Dropshipping product mappings were found for this order." }, 422);
+      const connection = await getConnection(admin, ownerId);
+      const token = await accessToken(admin, connection);
       const variantRows = productVariants ?? [];
       const groupedLines = new Map<string, { products: Json[]; itemCount: number }>();
+      const originByVariant = new Map<string, string>();
 
-      for (const item of orderItems ?? []) {
+      for (const item of cjItems) {
         if (!item.product_id) continue;
         const source = sourceByProduct.get(item.product_id);
         if (!source) continue;
@@ -488,17 +493,36 @@ Deno.serve(async (req: Request) => {
         if (!sourceVariant && selectedOption?.sku) {
           sourceVariant = sourceVariants.find((variant) => String(variant.variantSku ?? "") === String(selectedOption?.sku)) ?? null;
         }
-        if (!sourceVariant && !item.product_variant_id && productOptions.length === 0 && sourceVariants.length === 1) {
-          sourceVariant = sourceVariants[0];
-        }
-        if (!sourceVariant && !selectedOption && sourceVariants.length === 1) sourceVariant = sourceVariants[0];
+        if (!sourceVariant && sourceVariants.length === 1) sourceVariant = sourceVariants[0];
 
         const variantId = String(selectedOption?.external_variant_id ?? sourceVariant?.vid ?? "").trim();
         const variantSku = String(selectedOption?.sku ?? sourceVariant?.variantSku ?? "").trim();
         if (!variantId) {
           throw new Error("A CJ variant ID is missing for one of the ordered products. Reopen the listing, refresh its CJ variants and ensure the buyer selects a valid option before checkout.");
         }
-        const origin = variantOriginCode(sourceVariant ?? {});
+        let origin = variantOriginCode(sourceVariant ?? {});
+        if (!origin) {
+          origin = originByVariant.get(variantId) ?? "";
+          if (!origin) {
+            const inventoryPayload = await cjRequest("/product/stock/queryByVid?vid=" + encodeURIComponent(variantId), token);
+            const inventoryData = asRecord(inventoryPayload.data);
+            const inventoryRows = Array.isArray(inventoryData.inventories)
+              ? inventoryData.inventories.map(asRecord)
+              : Array.isArray(inventoryData.inventory)
+                ? inventoryData.inventory.map(asRecord)
+                : [];
+            const availableInventory = inventoryRows.filter((row) => typeof row.countryCode === "string" && String(row.countryCode).trim());
+            const inStock = availableInventory.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? 0) > 0);
+            const chosenInventory = (inStock.length ? inStock : availableInventory).sort((a, b) =>
+              Number(b.cjInventory ?? b.totalInventory ?? 0) - Number(a.cjInventory ?? a.totalInventory ?? 0)
+            )[0];
+            if (!chosenInventory) {
+              throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check the product inventory in the connected CJ account before retrying.");
+            }
+            origin = countryCodeForCJ(chosenInventory.countryCode);
+            originByVariant.set(variantId, origin);
+          }
+        }
         const group = groupedLines.get(origin) ?? { products: [], itemCount: 0 };
         group.products.push({
           vid: variantId,
@@ -523,8 +547,6 @@ Deno.serve(async (req: Request) => {
         throw new Error("The buyer delivery address is incomplete. A recipient name, address, city and country are required by CJ.");
       }
 
-      const connection = await getConnection(admin, ownerId);
-      const token = await accessToken(admin, connection);
       const results: Json[] = [];
 
       for (const [origin, group] of groupedLines) {
@@ -608,7 +630,7 @@ Deno.serve(async (req: Request) => {
           });
           const chosenFreight = freightOptions[0];
           const logisticName = String(chosenFreight.logisticName).trim().slice(0, 50);
-          const shippingCost = Number(chosenFreight.logisticPrice ?? chosenFreight.totalPostageFee ?? chosenFreight.wrapPostage ?? 0);
+          const shippingCost = Number(chosenFreight.totalPostageFee ?? chosenFreight.logisticPrice ?? chosenFreight.wrapPostage ?? 0);
           const mercovaOrderNumber = String(order.order_number ?? orderId).replace(/[\r\n\t]/g, "").slice(0, 35);
           const cjOrderNumber = "MERCOVA-" + orderId.replace(/-/g, "") + "-" + origin;
           const createPayload: Json = {
