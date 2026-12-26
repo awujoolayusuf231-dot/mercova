@@ -11,6 +11,8 @@ type OrderItem = {
   quantity: number;
   unit_price: number;
   line_total: number;
+  shipping_line_total: number;
+  shipping_mode_snapshot: string;
   variant_snapshot?: { label?: string; options?: Record<string, string> } | null;
 };
 type OrderEvent = { id: string; event_type: string; from_status: string | null; to_status: string | null; note: string | null; created_at: string };
@@ -23,6 +25,7 @@ type MarketplaceOrder = {
   status: string;
   payment_status: string;
   subtotal: number;
+  shipping_total: number;
   total_amount: number;
   shipping_address: Record<string, string>;
   buyer_note: string | null;
