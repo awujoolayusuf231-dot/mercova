@@ -417,7 +417,7 @@ Deno.serve(async (req: Request) => {
       const { data: created, error: createError } = await admin.rpc("create_marketplace_orders_with_cj_shipping", {
         p_checkout_id: checkoutId,
         p_items: items.map((line) => ({ product_id: line.product_id, quantity: line.quantity, variant_id: line.variant_id ?? null })),
-        p_shipping_address: address,
+        p_shipping_address: { ...address, country_code: destinationCode },
         p_buyer_note: typeof input.buyerNote === "string" ? input.buyerNote.slice(0, 1000) : null,
         p_cj_shipping_quotes: cjQuotes,
         p_buyer_id: ownerId,
