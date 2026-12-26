@@ -1,6 +1,32 @@
 -- International-only CJ checkout with server-calculated, destination-specific freight.
 -- Manual Mercova listings continue using the existing nationwide shipping settings.
 
+-- Normalize existing CJ listings so old seller-entered Nigeria shipping settings
+-- cannot conflict with the new live, destination-specific international quote.
+update public.products p
+set shipping_mode = 'separate',
+    shipping_fee = 0,
+    shipping_country_code = null,
+    shipping_method = 'CJ live international quote',
+    shipping_eta = null,
+    shipping_quote_updated_at = null,
+    shipping_quote_expires_at = null
+from public.vendor_product_sources s
+where s.product_id = p.id and s.provider = 'cjdropshipping';
+
+update public.vendor_product_sources
+set shipping_mode = 'separate',
+    shipping_cost_usd = 0,
+    shipping_country_code = null,
+    shipping_postal_code = null,
+    shipping_method = 'CJ live international quote',
+    shipping_eta = null,
+    shipping_quotes = '[]'::jsonb,
+    shipping_quote_updated_at = null,
+    shipping_quote_expires_at = null
+where provider = 'cjdropshipping';
+
+
 create or replace function public.create_marketplace_orders_with_cj_shipping(
   p_checkout_id uuid,
   p_items jsonb,
@@ -88,6 +114,11 @@ begin
   v_result := public.create_marketplace_orders(
     p_checkout_id, p_items, p_shipping_address, p_buyer_note
   );
+
+  -- A retry for an already-created checkout must preserve its original freight snapshot.
+  if coalesce((v_result->>'reused')::boolean, false) then
+    return v_result;
+  end if;
 
   for v_quote in
     select q.*
