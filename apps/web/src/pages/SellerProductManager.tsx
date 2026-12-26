@@ -5,7 +5,7 @@ type ImageRow = { id: string; storage_path: string; alt_text: string | null; sor
 type SourceRow = {
   id: string; source_price: number; source_currency: string; exchange_rate: number;
   exchange_rate_updated_at: string; margin_percent: number; auto_update_price: boolean;
-  variant_data: unknown[]; external_product_id: string;
+  variant_data: unknown[]; external_product_id: string; shipping_mode: 'seller_arranged' | 'included' | 'separate'; shipping_cost_usd: number;
 };
 type ProductRow = {
   id: string; name: string; slug: string; sku: string | null; category_id: string | null;
@@ -55,7 +55,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setError('');
     const [productsResult, categoriesResult] = await Promise.all([
       supabase.from('products')
-        .select('id,name,slug,sku,category_id,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id)', { count: 'exact' })
+        .select('id,name,slug,sku,category_id,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd)', { count: 'exact' })
         .eq('owner_id', ownerId).order('created_at', { ascending: false }).range(0, 23),
       supabase.from('categories').select('id,name').eq('is_active', true).order('sort_order'),
     ]);
@@ -146,7 +146,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     if (source && (!Number.isFinite(numericMargin) || numericMargin < 0 || numericMargin > 1000)) { setError('Margin must be between 0 and 1000 percent.'); return; }
     setBusy(true);
     const finalPrice = source && autoPrice
-      ? Math.ceil((Number(source.source_price) * Number(source.exchange_rate) * (1 + numericMargin / 100)) / 10) * 10
+      ? Math.ceil(((Number(source.source_price) + (source.shipping_mode === 'included' ? Number(source.shipping_cost_usd ?? 0) : 0)) * Number(source.exchange_rate) * (1 + numericMargin / 100)) / 10) * 10
       : numericPrice;
     if (numericCompare !== null && numericCompare < finalPrice) { setError('Previous price must be equal to or higher than the final selling price.'); return; }
     const { error: updateError } = await supabase.from('products').update({
