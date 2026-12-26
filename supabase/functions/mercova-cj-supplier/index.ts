@@ -238,7 +238,7 @@ async function refreshExchangeRate(admin: ReturnType<typeof createClient>, owner
   }
 
   const { data: sources, error: sourceError } = await admin.from("vendor_product_sources")
-    .select("id,product_id,source_price,margin_percent")
+    .select("id,product_id,source_price,margin_percent,shipping_mode,shipping_cost_usd")
     .eq("owner_id", ownerId).eq("auto_update_price", true);
   if (sourceError) throw new Error("The rate was loaded, but supplier products could not be updated.");
 
@@ -246,8 +246,11 @@ async function refreshExchangeRate(admin: ReturnType<typeof createClient>, owner
     const sourcePrice = Number(source.source_price);
     const margin = Number(source.margin_percent);
     if (!Number.isFinite(sourcePrice) || sourcePrice < 0 || !Number.isFinite(margin) || margin < 0) continue;
-    const sellingPrice = Math.ceil((sourcePrice * rate * (1 + margin / 100)) / 10) * 10;
-    const { error: productError } = await admin.from("products").update({ price: sellingPrice })
+    const shippingCost = Math.max(0, Number(source.shipping_cost_usd ?? 0));
+    const includedShipping = source.shipping_mode === "included" ? shippingCost : 0;
+    const sellingPrice = Math.ceil(((sourcePrice + includedShipping) * rate * (1 + margin / 100)) / 10) * 10;
+    const shippingFee = source.shipping_mode === "separate" ? Math.ceil((shippingCost * rate) / 10) * 10 : 0;
+    const { error: productError } = await admin.from("products").update({ price: sellingPrice, shipping_fee: shippingFee })
       .eq("id", source.product_id).eq("owner_id", ownerId);
     if (productError) throw new Error("The exchange rate was saved, but a supplier product price could not be updated.");
     const { error: sourceUpdateError } = await admin.from("vendor_product_sources").update({
