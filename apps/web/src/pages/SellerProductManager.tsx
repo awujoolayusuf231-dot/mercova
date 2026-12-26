@@ -154,7 +154,6 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     if (source && (!Number.isFinite(numericMargin) || numericMargin < 0 || numericMargin > 1000)) { setError('Margin must be between 0 and 1000 percent.'); return; }
     const numericShippingFee = shippingMode === 'separate' ? Number(shippingFeeNgn) : 0;
     if (source && shippingMode === 'separate' && (!Number.isFinite(numericShippingFee) || numericShippingFee <= 0)) { setError('Enter a flat nationwide delivery fee greater than zero.'); return; }
-    if (source && shippingMode === 'included' && autoPrice) { setError('For included delivery, turn off automatic pricing and enter a final product price that already covers delivery.'); return; }
     if (source && !autoPrice) {
       const minimumCost = Number(source.source_price) * Number(source.exchange_rate);
       if (numericPrice < minimumCost) { setError('Your manual selling price cannot be lower than supplier cost' + (source.shipping_mode === 'included' ? ' plus included shipping' : '') + '.'); return; }
