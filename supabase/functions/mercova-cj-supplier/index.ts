@@ -342,9 +342,13 @@ Deno.serve(async (req: Request) => {
       const postalCode = String(address.postal_code ?? "").trim().slice(0, 20);
       let destinationCode = "";
       try {
-        destinationCode = countryCodeForCJ(address.country_code || address.country);
+        destinationCode = countryCodeForCJ(address.country);
       } catch {
-        // Manual-only checkouts do not require a CJ destination code.
+        try {
+          destinationCode = countryCodeForCJ(address.country_code);
+        } catch {
+          // Manual-only checkouts do not require a CJ destination code.
+        }
       }
       if (!checkoutId || !items.length || items.length > 50) return response({ error: "Your checkout session or cart is invalid. Refresh your cart and try again." }, 400);
       if (postalCode.length < 2 || !/^[A-Za-z0-9\s-]{2,20}$/.test(postalCode)) return response({ error: "Enter a valid delivery postcode before placing your order." }, 400);
