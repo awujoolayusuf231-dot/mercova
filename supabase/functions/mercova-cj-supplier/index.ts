@@ -9,7 +9,7 @@ const corsHeaders = {
 const CJ_BASE = "https://developers.cjdropshipping.com/api2.0/v1";
 
 type Json = Record<string, unknown>;
-type AdminClient = ReturnType<typeof createClient<any, "public">>;
+type AdminClient = any;
 type Connection = {
   id: string;
   owner_id: string;
