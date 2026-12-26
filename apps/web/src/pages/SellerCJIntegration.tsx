@@ -307,6 +307,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         shipping_method: shippingQuote.logisticName,
         shipping_eta: shippingQuote.shippingEta || null,
         shipping_quotes: shippingQuote.variantQuotes ?? [],
+        shipping_postal_code: shippingQuote.postalCode,
         shipping_quote_updated_at: shippingQuote.quotedAt,
         shipping_quote_expires_at: shippingQuote.expiresAt,
       });
