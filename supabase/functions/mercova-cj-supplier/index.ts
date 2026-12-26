@@ -318,6 +318,7 @@ Deno.serve(async (req: Request) => {
       const productById = new Map((products ?? []).map((product) => [product.id, product]));
       const cjQuotes: Json[] = [];
       const exchangeRateBySeller = new Map<string, number>();
+      const tokenBySeller = new Map<string, string>();
 
       for (const line of items) {
         const productId = String(line.product_id ?? "");
@@ -350,8 +351,13 @@ Deno.serve(async (req: Request) => {
         const cjVariantId = String(selectedOption?.external_variant_id ?? sourceVariant?.vid ?? "").trim();
         if (!cjVariantId) throw new Error("The CJ variant reference is missing. Ask the seller to refresh this product before checkout.");
 
-        const connection = await getConnection(admin, String(source.owner_id));
-        const token = await accessToken(admin, connection);
+        const sellerId = String(source.owner_id);
+        let token = tokenBySeller.get(sellerId);
+        if (!token) {
+          const connection = await getConnection(admin, sellerId);
+          token = await accessToken(admin, connection);
+          tokenBySeller.set(sellerId, token);
+        }
         const detailPayload = await cjRequest("/product/productDetail/query", token, { id: source.external_product_id });
         const detail = asRecord(detailPayload.data);
         const inventoryRows = (Array.isArray(detail.variantInventory) ? detail.variantInventory.map(asRecord) : [])
@@ -392,7 +398,6 @@ Deno.serve(async (req: Request) => {
         const shippingUsd = Number(best.totalPostageFee ?? best.logisticPrice ?? best.wrapPostage ?? 0);
         if (!Number.isFinite(shippingUsd) || shippingUsd <= 0) throw new Error("CJ returned an invalid international delivery price.");
 
-        const sellerId = String(source.owner_id);
         let exchangeRate = exchangeRateBySeller.get(sellerId);
         if (!exchangeRate) {
           const refreshedRate = await refreshExchangeRate(admin, sellerId);
@@ -404,14 +409,67 @@ Deno.serve(async (req: Request) => {
         }
         const shippingNgn = Math.ceil((shippingUsd * exchangeRate) * 100) / 100;
         cjQuotes.push({
-          product_id: productId, variant_id: variantId, quantity,
-          shipping_unit_price: shippingNgn, shipping_line_total: shippingNgn,
+          product_id: productId, variant_id: variantId, cj_variant_id: cjVariantId,
+          seller_id: sellerId, quantity,
+          shipping_unit_price: shippingNgn / quantity, shipping_line_total: shippingNgn,
           shipping_cost_usd: shippingUsd, exchange_rate: exchangeRate,
           logistic_name: String(best.logisticName).slice(0, 100),
           shipping_eta: String(best.logisticAging ?? "").slice(0, 80),
           origin_country_code: origin, destination_country_code: destinationCode,
           postal_code: postalCode, quoted_at: new Date().toISOString(),
         });
+      }
+
+      // Requote products together by seller and warehouse. CJ charges freight
+      // per shipment, so summing individual-item quotes would overstate delivery.
+      const shipmentGroups = new Map<string, Json[]>();
+      for (const quote of cjQuotes) {
+        const groupKey = String(quote.seller_id) + ":" + String(quote.origin_country_code);
+        const group = shipmentGroups.get(groupKey) ?? [];
+        group.push(quote);
+        shipmentGroups.set(groupKey, group);
+      }
+      for (const group of shipmentGroups.values()) {
+        const sellerId = String(group[0].seller_id);
+        const token = tokenBySeller.get(sellerId);
+        const exchangeRate = exchangeRateBySeller.get(sellerId);
+        if (!token || !exchangeRate) throw new Error("The CJ seller connection or exchange rate expired. Refresh checkout and try again.");
+        const origin = String(group[0].origin_country_code);
+        const productsForShipment = group.map((quote) => ({
+          vid: String(quote.cj_variant_id),
+          quantity: Number(quote.quantity),
+        }));
+        const freight = await cjRequest("/logistic/freightCalculate", token, {
+          startCountryCode: origin,
+          endCountryCode: destinationCode,
+          products: productsForShipment,
+          zip: postalCode,
+        });
+        const options = Array.isArray(freight.data) ? freight.data.map(asRecord)
+          .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
+        options.sort((left, right) => Number(left.totalPostageFee ?? left.logisticPrice ?? Number.MAX_SAFE_INTEGER) - Number(right.totalPostageFee ?? right.logisticPrice ?? Number.MAX_SAFE_INTEGER));
+        const selected = options[0];
+        if (!selected) throw new Error("CJ cannot ship all selected products together from warehouse " + origin + " to the buyer's postcode. Remove an item or contact the seller.");
+        const shipmentUsd = Number(selected.totalPostageFee ?? selected.logisticPrice ?? selected.wrapPostage ?? 0);
+        if (!Number.isFinite(shipmentUsd) || shipmentUsd <= 0) throw new Error("CJ returned an invalid combined shipment price.");
+        const shipmentNgn = Math.ceil(shipmentUsd * exchangeRate * 100) / 100;
+        const weights = group.map((quote) => Math.max(Number(quote.shipping_cost_usd) || 0, 0.01));
+        const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+        let allocatedNgn = 0;
+        for (let index = 0; index < group.length; index += 1) {
+          const quote = group[index];
+          const allocated = index === group.length - 1
+            ? Math.round((shipmentNgn - allocatedNgn) * 100) / 100
+            : Math.floor((shipmentNgn * weights[index] / totalWeight) * 100) / 100;
+          if (allocated <= 0) throw new Error("CJ's combined delivery quote could not be allocated safely across the selected products.");
+          allocatedNgn += allocated;
+          quote.shipping_unit_price = allocated / Math.max(Number(quote.quantity), 1);
+          quote.shipping_line_total = allocated;
+          quote.shipping_cost_usd = shipmentUsd * weights[index] / totalWeight;
+          quote.exchange_rate = exchangeRate;
+          quote.logistic_name = String(selected.logisticName).slice(0, 100);
+          quote.shipping_eta = String(selected.logisticAging ?? "").slice(0, 80);
+        }
       }
 
       const { data: created, error: createError } = await admin.rpc("create_marketplace_orders_with_cj_shipping", {
