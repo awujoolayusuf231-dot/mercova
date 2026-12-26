@@ -134,7 +134,8 @@ export default function CartPage() {
         city: city.trim(),
         state: state.trim(),
         country: country.trim(),
-        country_code: countryCode,\n        postal_code: postalCode.trim() || null,
+        country_code: countryCode,
+        postal_code: postalCode.trim() || null,
       },
       p_buyer_note: buyerNote.trim() || null,
     };
