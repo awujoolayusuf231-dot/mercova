@@ -363,24 +363,61 @@ Deno.serve(async (req: Request) => {
       const detailsPayload = await cjRequest("/product/query?pid=" + encodeURIComponent(productId) + "&features=enable_combine", token);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const variantsPayload = await cjRequest("/product/variant/query?pid=" + encodeURIComponent(productId), token);
-      const details = asRecord(detailsPayload.data);
+      const fullDetailsPayload = await cjRequest("/product/productDetail/query", token, { id: productId });
+      const queryDetails = asRecord(detailsPayload.data);
+      const fullDetails = asRecord(fullDetailsPayload.data);
+      const details: Json = { ...fullDetails, ...queryDetails };
+      const inventoryByVid = new Map<string, Json[]>();
+      for (const inventoryEntry of (Array.isArray(fullDetails.variantInventory) ? fullDetails.variantInventory : []).map(asRecord)) {
+        const vid = String(inventoryEntry.vid ?? "");
+        const inventory = Array.isArray(inventoryEntry.inventory) ? inventoryEntry.inventory.map(asRecord) : [];
+        if (vid) inventoryByVid.set(vid, inventory);
+      }
       const variantRoot = asRecord(variantsPayload.data);
-      const variantData = Array.isArray(variantsPayload.data)
+      const queryVariantData = Array.isArray(variantsPayload.data)
         ? variantsPayload.data
         : Array.isArray(variantRoot.variants)
           ? variantRoot.variants
-          : Array.isArray(details.variants)
-            ? details.variants
+          : Array.isArray(queryDetails.variants)
+            ? queryDetails.variants
             : [];
+      const normalizedQueryVariants = queryVariantData.map((rawVariant) => {
+        const variant = asRecord(rawVariant);
+        const vid = String(variant.vid ?? variant.id ?? "");
+        return { ...variant, vid, inventories: inventoryByVid.get(vid) ?? (Array.isArray(variant.inventories) ? variant.inventories : []) };
+      });
+      const detailedVariants = Array.isArray(fullDetails.stanProducts) ? fullDetails.stanProducts.map((rawVariant) => {
+        const variant = asRecord(rawVariant);
+        const vid = String(variant.id ?? variant.vid ?? "");
+        return {
+          vid,
+          variantSku: variant.sku,
+          variantKey: variant.variantkey,
+          variantNameEn: variant.nameen,
+          variantImage: variant.img,
+          variantSellPrice: variant.sellprice,
+          inventories: inventoryByVid.get(vid) ?? [],
+        };
+      }) : [];
+      const variantData = normalizedQueryVariants.length ? normalizedQueryVariants : detailedVariants;
+      if ((!Array.isArray(details.productImageSet) || !details.productImageSet.length) && Array.isArray(fullDetails.newImgList)) {
+        details.productImageSet = fullDetails.newImgList;
+      }
+      if ((!Array.isArray(details.productImageSet) || !details.productImageSet.length) && typeof fullDetails.img === "string") {
+        details.productImageSet = [fullDetails.img];
+      }
+      if (typeof details.description !== "string" || !details.description.trim()) {
+        details.description = typeof fullDetails.description === "string" ? fullDetails.description : "";
+      }
       const fallbackDescription = typeof input.description === "string" ? input.description.trim().slice(0, 12000) : "";
       if (typeof details.description !== "string" || !details.description.trim()) {
         details.description = fallbackDescription;
       }
       details.mercovaMyProductStatus = myProductStatus;
-      const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? input.title ?? "CJ product").slice(0, 200);
+      const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? details.nameen ?? input.title ?? "CJ product").slice(0, 200);
       const sku = String(details.productSku ?? details.sku ?? input.sku ?? "").slice(0, 200);
-      const image = typeof details.bigImage === "string" ? details.bigImage : (typeof input.imageUrl === "string" ? input.imageUrl : null);
-      const sourcePrice = Number(details.sellPrice ?? details.nowPrice ?? input.sourcePrice ?? 0);
+      const image = typeof details.bigImage === "string" ? details.bigImage : (typeof details.bigimg === "string" ? details.bigimg : (typeof input.imageUrl === "string" ? input.imageUrl : null));
+      const sourcePrice = Number(details.sellPrice ?? details.nowPrice ?? details.sellprice ?? input.sourcePrice ?? 0);
       const { data: saved, error } = await admin.from("vendor_supplier_catalogue_items").upsert({
         owner_id: ownerId,
         provider: "cjdropshipping",
@@ -488,9 +525,18 @@ Deno.serve(async (req: Request) => {
       const token = await accessToken(admin, connection);
       const cjProductIds = [...new Set((sources ?? []).map((source) => String(source.external_product_id ?? "")).filter(Boolean))];
       for (const cjProductId of cjProductIds) await ensureCJProductInMyProducts(token, cjProductId);
+      const inventoryByVariant = new Map<string, Json[]>();
+      for (const cjProductId of cjProductIds) {
+        const productDetailPayload = await cjRequest("/product/productDetail/query", token, { id: cjProductId });
+        const productDetail = asRecord(productDetailPayload.data);
+        for (const inventoryEntry of (Array.isArray(productDetail.variantInventory) ? productDetail.variantInventory : []).map(asRecord)) {
+          const vid = String(inventoryEntry.vid ?? "");
+          const inventory = Array.isArray(inventoryEntry.inventory) ? inventoryEntry.inventory.map(asRecord) : [];
+          if (vid) inventoryByVariant.set(vid, inventory);
+        }
+      }
       const variantRows = productVariants ?? [];
       const groupedLines = new Map<string, { products: Json[]; itemCount: number }>();
-      const originByVariant = new Map<string, string>();
 
       for (const item of cjItems) {
         if (!item.product_id) continue;
@@ -517,26 +563,16 @@ Deno.serve(async (req: Request) => {
         }
         let origin = variantOriginCode(sourceVariant ?? {});
         if (!origin) {
-          origin = originByVariant.get(variantId) ?? "";
-          if (!origin) {
-            const inventoryPayload = await cjRequest("/product/stock/queryByVid?vid=" + encodeURIComponent(variantId), token);
-            const inventoryData = asRecord(inventoryPayload.data);
-            const inventoryRows = Array.isArray(inventoryData.inventories)
-              ? inventoryData.inventories.map(asRecord)
-              : Array.isArray(inventoryData.inventory)
-                ? inventoryData.inventory.map(asRecord)
-                : [];
-            const availableInventory = inventoryRows.filter((row) => typeof row.countryCode === "string" && String(row.countryCode).trim());
-            const inStock = availableInventory.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? 0) > 0);
-            const chosenInventory = (inStock.length ? inStock : availableInventory).sort((a, b) =>
-              Number(b.cjInventory ?? b.totalInventory ?? 0) - Number(a.cjInventory ?? a.totalInventory ?? 0)
-            )[0];
-            if (!chosenInventory) {
-              throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check the product inventory in the connected CJ account before retrying.");
-            }
-            origin = countryCodeForCJ(chosenInventory.countryCode);
-            originByVariant.set(variantId, origin);
+          const inventoryRows = inventoryByVariant.get(variantId) ?? [];
+          const availableInventory = inventoryRows.filter((row) => typeof row.countryCode === "string" && String(row.countryCode).trim());
+          const inStock = availableInventory.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? 0) > 0);
+          const chosenInventory = (inStock.length ? inStock : availableInventory).sort((a, b) =>
+            Number(b.cjInventory ?? b.totalInventory ?? b.inventoryNum ?? 0) - Number(a.cjInventory ?? a.totalInventory ?? a.inventoryNum ?? 0)
+          )[0];
+          if (!chosenInventory) {
+            throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check the product inventory in the connected CJ account before retrying.");
           }
+          origin = countryCodeForCJ(chosenInventory.countryCode);
         }
         const group = groupedLines.get(origin) ?? { products: [], itemCount: 0 };
         group.products.push({
