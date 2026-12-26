@@ -340,7 +340,12 @@ Deno.serve(async (req: Request) => {
       const items = [...mergedItems.values()];
       const address = asRecord(input.shippingAddress);
       const postalCode = String(address.postal_code ?? "").trim().slice(0, 20);
-      const destinationCode = countryCodeForCJ(address.country_code || address.country);
+      let destinationCode = "";
+      try {
+        destinationCode = countryCodeForCJ(address.country_code || address.country);
+      } catch {
+        // Manual-only checkouts do not require a CJ destination code.
+      }
       if (!checkoutId || !items.length || items.length > 50) return response({ error: "Your checkout session or cart is invalid. Refresh your cart and try again." }, 400);
       if (postalCode.length < 2 || !/^[A-Za-z0-9\s-]{2,20}$/.test(postalCode)) return response({ error: "Enter a valid delivery postcode before placing your order." }, 400);
       if (destinationCode === "NG" && items.length) {
@@ -370,6 +375,7 @@ Deno.serve(async (req: Request) => {
         if (sourceError) throw new Error("Could not verify the CJ supplier mapping for " + productId + ".");
         if (!source) continue;
 
+        if (!destinationCode) throw new Error("Enter a supported international delivery country before ordering CJ Dropshipping products.");
         if (destinationCode === "NG") throw new Error("CJ Dropshipping products cannot be delivered to Nigeria. Choose a manual Mercova listing for Nigerian delivery.");
         if (String(product.currency ?? "").toUpperCase() !== "NGN") {
           throw new Error("Live CJ delivery pricing currently supports NGN product listings only. Please contact the seller before ordering this item.");
