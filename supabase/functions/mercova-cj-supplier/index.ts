@@ -138,7 +138,7 @@ function countryCodeForCJ(value: unknown): string {
     senegal: "SN", ivorycoast: "CI", "cote d ivoire": "CI",
   };
   const code = countries[normalized];
-  if (!code) throw new Error("CJ cannot identify the delivery country code for "" + raw + "". Use a valid country name or ISO two-letter code.");
+  if (!code) throw new Error('CJ cannot identify the delivery country code for "' + raw + '". Use a valid country name or ISO two-letter code.');
   return code;
 }
 
