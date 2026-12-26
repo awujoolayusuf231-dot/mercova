@@ -158,7 +158,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
     setBusy(true);
     try {
       await invokeSupplier({ action: 'import', productId: product.id, title: product.name, sku: product.sku, imageUrl: product.imageUrl, sourcePrice: product.sourcePrice, description: product.description });
-      setNotice(product.name + ' was saved to your private supplier catalogue. It has not been published on Mercova.');
+      setNotice(product.name + ' was added to your CJ My Products and saved to your private Mercova supplier catalogue. It has not been published on Mercova.');
       const result = await invokeSupplier<{ items: SavedItem[] }>({ action: 'list_saved' });
       setSaved(result.items ?? []);
     } catch (caught) {

@@ -82,6 +82,17 @@ async function cjRequest(path: string, token?: string, body?: Json): Promise<Jso
   return payload;
 }
 
+async function ensureCJProductInMyProducts(token: string, productId: string): Promise<"added" | "already_added"> {
+  try {
+    await cjRequest("/product/addToMyProduct", token, { productId });
+    return "added";
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : "CJ rejected the My Products request.";
+    if (/already added|has been added to my products/i.test(message)) return "already_added";
+    throw new Error("CJ could not add product " + productId + " to the connected owner's My Products: " + message);
+  }
+}
+
 function asRecord(value: unknown): Json {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
 }
@@ -348,6 +359,7 @@ Deno.serve(async (req: Request) => {
       if (!productId || productId.length > 200) return response({ error: "A valid CJ product ID is required." }, 400);
       const connection = await getConnection(admin, ownerId);
       const token = await accessToken(admin, connection);
+      const myProductStatus = await ensureCJProductInMyProducts(token, productId);
       const detailsPayload = await cjRequest("/product/query?pid=" + encodeURIComponent(productId) + "&features=enable_combine", token);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const variantsPayload = await cjRequest("/product/variant/query?pid=" + encodeURIComponent(productId), token);
@@ -364,6 +376,7 @@ Deno.serve(async (req: Request) => {
       if (typeof details.description !== "string" || !details.description.trim()) {
         details.description = fallbackDescription;
       }
+      details.mercovaMyProductStatus = myProductStatus;
       const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? input.title ?? "CJ product").slice(0, 200);
       const sku = String(details.productSku ?? details.sku ?? input.sku ?? "").slice(0, 200);
       const image = typeof details.bigImage === "string" ? details.bigImage : (typeof input.imageUrl === "string" ? input.imageUrl : null);
@@ -473,6 +486,8 @@ Deno.serve(async (req: Request) => {
       if (!cjItems.length) return response({ error: "No CJ Dropshipping product mappings were found for this order." }, 422);
       const connection = await getConnection(admin, ownerId);
       const token = await accessToken(admin, connection);
+      const cjProductIds = [...new Set((sources ?? []).map((source) => String(source.external_product_id ?? "")).filter(Boolean))];
+      for (const cjProductId of cjProductIds) await ensureCJProductInMyProducts(token, cjProductId);
       const variantRows = productVariants ?? [];
       const groupedLines = new Map<string, { products: Json[]; itemCount: number }>();
       const originByVariant = new Map<string, string>();
