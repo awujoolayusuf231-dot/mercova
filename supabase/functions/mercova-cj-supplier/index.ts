@@ -9,6 +9,7 @@ const corsHeaders = {
 const CJ_BASE = "https://developers.cjdropshipping.com/api2.0/v1";
 
 type Json = Record<string, unknown>;
+type AdminClient = ReturnType<typeof createClient<any, "public">>;
 type Connection = {
   id: string;
   owner_id: string;
@@ -39,17 +40,23 @@ function base64ToBytes(value: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 async function encryptionKey(): Promise<CryptoKey> {
   const configured = Deno.env.get("CJ_CREDENTIAL_ENCRYPTION_KEY") ?? "";
   if (!configured) throw new Error("CJ_CREDENTIAL_ENCRYPTION_KEY is not configured in Supabase Edge Function secrets.");
   const raw = base64ToBytes(configured);
   if (raw.length !== 32) throw new Error("CJ_CREDENTIAL_ENCRYPTION_KEY must be a base64-encoded 32-byte key.");
-  return await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+  return await crypto.subtle.importKey("raw", toArrayBuffer(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
 async function encryptSecret(value: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await encryptionKey(), new TextEncoder().encode(value));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv: toArrayBuffer(iv) }, await encryptionKey(), toArrayBuffer(new TextEncoder().encode(value)));
   return bytesToBase64(iv) + "." + bytesToBase64(new Uint8Array(encrypted));
 }
 
@@ -165,7 +172,7 @@ function variantOriginCode(variant: Json): string | null {
   return typeof candidate === "string" && /^[A-Z]{2}$/i.test(candidate.trim()) ? candidate.trim().toUpperCase() : null;
 }
 
-async function requireSeller(admin: ReturnType<typeof createClient>, userId: string, requireActiveSubscription: boolean) {
+async function requireSeller(admin: AdminClient, userId: string, requireActiveSubscription: boolean) {
   const { data: roles, error } = await admin.from("user_roles")
     .select("role").eq("user_id", userId).eq("status", "active").in("role", ["vendor", "supplier"]);
   if (error) throw new Error("Could not verify your seller permissions.");
@@ -181,7 +188,7 @@ async function requireSeller(admin: ReturnType<typeof createClient>, userId: str
   }
 }
 
-async function getConnection(admin: ReturnType<typeof createClient>, ownerId: string): Promise<Connection> {
+async function getConnection(admin: AdminClient, ownerId: string): Promise<Connection> {
   const { data, error } = await admin.from("vendor_supplier_connections").select("*")
     .eq("owner_id", ownerId).eq("provider", "cjdropshipping").maybeSingle();
   if (error) throw new Error("Could not load your CJ connection.");
@@ -189,7 +196,7 @@ async function getConnection(admin: ReturnType<typeof createClient>, ownerId: st
   return data as Connection;
 }
 
-async function accessToken(admin: ReturnType<typeof createClient>, connection: Connection): Promise<string> {
+async function accessToken(admin: AdminClient, connection: Connection): Promise<string> {
   const expiresAt = connection.access_token_expires_at ? new Date(connection.access_token_expires_at).getTime() : 0;
   if (expiresAt > Date.now() + 5 * 60 * 1000) return await decryptSecret(connection.encrypted_access_token);
 
@@ -212,7 +219,7 @@ async function accessToken(admin: ReturnType<typeof createClient>, connection: C
 }
 
 
-async function refreshExchangeRate(admin: ReturnType<typeof createClient>, ownerId: string): Promise<Json> {
+async function refreshExchangeRate(admin: AdminClient, ownerId: string): Promise<Json> {
   const { data: cached, error: cachedError } = await admin.from("supplier_exchange_rates")
     .select("base_currency,quote_currency,rate,rate_date,provider,fetched_at")
     .eq("base_currency", "USD").eq("quote_currency", "NGN").maybeSingle();
@@ -274,7 +281,7 @@ async function refreshExchangeRate(admin: ReturnType<typeof createClient>, owner
   return { baseCurrency: "USD", quoteCurrency: "NGN", rate, rateDate, fetchedAt, stale, autoUpdatedProducts };
 }
 
-async function currentFreightExchangeRate(admin: ReturnType<typeof createClient>): Promise<number> {
+async function currentFreightExchangeRate(admin: AdminClient): Promise<number> {
   const { data: cached, error } = await admin.from("supplier_exchange_rates")
     .select("rate,rate_date").eq("base_currency", "USD").eq("quote_currency", "NGN").maybeSingle();
   if (error) throw new Error("Could not read Mercova's USD/NGN exchange rate.");
