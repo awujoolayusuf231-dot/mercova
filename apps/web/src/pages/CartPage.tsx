@@ -46,7 +46,8 @@ export default function CartPage() {
   const [addressLine2, setAddressLine2] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
-  const [country, setCountry] = useState('Nigeria');\n  const [countryCode, setCountryCode] = useState('NG');\n  const [postalCode, setPostalCode] = useState('');
+  const [country, setCountry] = useState('Nigeria');
+  const [countryCode, setCountryCode] = useState('NG');\n  const [postalCode, setPostalCode] = useState('');
   const [buyerNote, setBuyerNote] = useState('');
 
   useEffect(() => {
@@ -132,7 +133,8 @@ export default function CartPage() {
         address_line2: addressLine2.trim() || null,
         city: city.trim(),
         state: state.trim(),
-        country: country.trim(),\n        country_code: countryCode,\n        postal_code: postalCode.trim() || null,
+        country: country.trim(),
+        country_code: countryCode,\n        postal_code: postalCode.trim() || null,
       },
       p_buyer_note: buyerNote.trim() || null,
     };
