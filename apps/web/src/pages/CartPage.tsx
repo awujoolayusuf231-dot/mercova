@@ -40,7 +40,7 @@ export default function CartPage() {
   const [addressLine2, setAddressLine2] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
-  const [country, setCountry] = useState('Nigeria');
+  const [country, setCountry] = useState('Nigeria');\n  const [countryCode, setCountryCode] = useState('NG');\n  const [postalCode, setPostalCode] = useState('');
   const [buyerNote, setBuyerNote] = useState('');
 
   useEffect(() => {
@@ -56,7 +56,7 @@ export default function CartPage() {
         supabase.auth.getUser(),
         lines.length
           ? supabase.from('products')
-              .select('id,name,slug,price,currency,stock_quantity,reserved_quantity,status,is_active,product_images(storage_path,sort_order),product_variants(id,variant_label,price,stock_quantity,is_active)')
+              .select('id,name,slug,price,currency,stock_quantity,reserved_quantity,shipping_mode,shipping_fee,shipping_country_code,shipping_method,shipping_eta,shipping_quote_expires_at,status,is_active,product_images(storage_path,sort_order),product_variants(id,variant_label,price,stock_quantity,is_active)')
               .in('id', lines.map((line) => line.product_id))
           : Promise.resolve({ data: [], error: null }),
       ]);
@@ -76,16 +76,21 @@ export default function CartPage() {
     const variant = line.variant_id ? product?.product_variants?.find((item) => item.id === line.variant_id) : null;
     return { line, product, variant, unitPrice: Number(variant?.price ?? product?.price ?? 0) };
   });
+  const hasShippingIssue = cartRows.some(({ product }) => Boolean(product && product.shipping_mode !== 'seller_arranged' && (
+    product.shipping_country_code !== countryCode ||
+    !product.shipping_quote_expires_at ||
+    new Date(product.shipping_quote_expires_at).getTime() <= Date.now()
+  )));
   const hasUnavailable = cartRows.some(({ product, variant, line }) =>
     !product || product.status !== 'published' || !product.is_active ||
     (product.stock_quantity !== null && product.stock_quantity - product.reserved_quantity < line.quantity) ||
     (Boolean(line.variant_id) && (!variant || !variant.is_active || (variant.stock_quantity !== null && variant.stock_quantity < line.quantity))) ||
     (!line.variant_id && (product.product_variants ?? []).some((item) => item.is_active))
-  );
+  ) || hasShippingIssue;
   const currencyTotals = cartRows.reduce<Record<string, number>>((totals, { line, product, unitPrice }) => {
     if (product) {
       const currencyCode = product.currency.trim().toUpperCase();
-      totals[currencyCode] = (totals[currencyCode] ?? 0) + unitPrice * line.quantity;
+      totals[currencyCode] = (totals[currencyCode] ?? 0) + unitPrice * line.quantity + (product.shipping_mode === 'separate' ? Number(product.shipping_fee ?? 0) * line.quantity : 0);
     }
     return totals;
   }, {});
@@ -121,7 +126,7 @@ export default function CartPage() {
         address_line2: addressLine2.trim() || null,
         city: city.trim(),
         state: state.trim(),
-        country: country.trim(),
+        country: country.trim(),\n        country_code: countryCode,\n        postal_code: postalCode.trim() || null,
       },
       p_buyer_note: buyerNote.trim() || null,
     };
@@ -165,11 +170,12 @@ export default function CartPage() {
               {cartRows.map(({ line, product, variant, unitPrice }) => product ? (
                 <article key={line.product_id + ':' + (line.variant_id ?? 'default')} className="flex gap-4 rounded-2xl border border-black/[.05] bg-white p-4 shadow-sm sm:p-5">
                   <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#f1f1f1] sm:h-28 sm:w-28">{product.product_images?.[0] && <img className="h-full w-full object-cover" src={supabase.storage.from('product-images').getPublicUrl(product.product_images[0].storage_path).data.publicUrl} alt={product.name} />}</div>
-                  <div className="min-w-0 flex-1"><h2 className="font-bold">{product.name}</h2>{(variant?.variant_label || line.variant_label) && <p className="mt-1 text-[10px] font-bold text-[#555]">Option: {variant?.variant_label || line.variant_label}</p>}<p className="mt-1 text-sm font-extrabold text-[#D71920]">{formatMoney(unitPrice, product.currency)}</p><p className="mt-1 text-[10px] text-[#888]">{product.stock_quantity === null ? 'Stock not tracked' : Math.max(0, product.stock_quantity - product.reserved_quantity) + ' available'}</p><div className="mt-3 flex flex-wrap items-center gap-3"><label className="text-[10px] font-bold text-[#777]">Qty <input type="number" min="1" max="99" value={line.quantity} onChange={(event) => updateQuantity(line.product_id, line.variant_id, Number(event.target.value) || 1)} className="ml-2 w-16 rounded-lg border border-black/10 px-2 py-1.5 text-xs text-[#222]" /></label><button type="button" onClick={() => removeItem(line.product_id, line.variant_id)} className="text-[10px] font-bold text-[#D71920]">Remove</button></div></div>
+                  <div className="min-w-0 flex-1"><h2 className="font-bold">{product.name}</h2>{(variant?.variant_label || line.variant_label) && <p className="mt-1 text-[10px] font-bold text-[#555]">Option: {variant?.variant_label || line.variant_label}</p>}<p className="mt-1 text-sm font-extrabold text-[#D71920]">{formatMoney(unitPrice, product.currency)}</p>{product.shipping_mode === 'included' ? <p className="mt-1 text-[10px] font-semibold text-green-700">Shipping included · {product.shipping_country_code}</p> : product.shipping_mode === 'separate' ? <p className="mt-1 text-[10px] font-semibold text-[#555]">Shipping: {formatMoney(Number(product.shipping_fee), product.currency)} · {product.shipping_country_code}</p> : null}<p className="mt-1 text-[10px] text-[#888]">{product.stock_quantity === null ? 'Stock not tracked' : Math.max(0, product.stock_quantity - product.reserved_quantity) + ' available'}</p><div className="mt-3 flex flex-wrap items-center gap-3"><label className="text-[10px] font-bold text-[#777]">Qty <input type="number" min="1" max="99" value={line.quantity} onChange={(event) => updateQuantity(line.product_id, line.variant_id, Number(event.target.value) || 1)} className="ml-2 w-16 rounded-lg border border-black/10 px-2 py-1.5 text-xs text-[#222]" /></label><button type="button" onClick={() => removeItem(line.product_id, line.variant_id)} className="text-[10px] font-bold text-[#D71920]">Remove</button></div></div>
                   <p className="hidden shrink-0 text-sm font-black sm:block">{formatMoney(unitPrice * line.quantity, product.currency)}</p>
                 </article>
               ) : <article key={line.product_id + ':' + (line.variant_id ?? 'default')} className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">This product is no longer available. <button onClick={() => removeItem(line.product_id, line.variant_id)} className="ml-2 font-bold underline">Remove from cart</button></article>)}
-              {hasUnavailable && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">One or more items are unavailable or have insufficient stock. Update your cart before continuing.</p>}
+              {hasShippingIssue && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">A CJ item in your cart is quoted for a different destination country or its shipping quote has expired. Change your delivery country or ask the seller to refresh the quote before ordering.</p>}
+              {hasUnavailable && !hasShippingIssue && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">One or more items are unavailable or have insufficient stock. Update your cart before continuing.</p>}
               <div className="rounded-2xl border border-black/[.05] bg-white p-5"><p className="text-xs font-extrabold">How payment works</p><p className="mt-2 text-xs leading-6 text-[#777]">Mercova creates a separate order for each seller. You pay each seller directly using the instructions shown on that order. Mercova does not collect or hold the product payment.</p></div>
             </section>
             <form onSubmit={placeOrder} className="rounded-[1.6rem] border border-black/[.05] bg-white p-5 shadow-sm sm:p-6">
@@ -180,10 +186,11 @@ export default function CartPage() {
                 <label className="text-[11px] font-bold">Address line 1<input required minLength={5} maxLength={200} value={addressLine1} onChange={(event) => setAddressLine1(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Street address, house number" /></label>
                 <label className="text-[11px] font-bold">Address line 2 (optional)<input maxLength={200} value={addressLine2} onChange={(event) => setAddressLine2(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" /></label>
                 <div className="grid grid-cols-2 gap-3"><label className="text-[11px] font-bold">City<input required minLength={2} maxLength={100} value={city} onChange={(event) => setCity(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" /></label><label className="text-[11px] font-bold">State<input required minLength={2} maxLength={100} value={state} onChange={(event) => setState(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" /></label></div>
-                <label className="text-[11px] font-bold">Country<input required minLength={2} maxLength={80} value={country} onChange={(event) => setCountry(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" /></label>
+                <label className="text-[11px] font-bold">Country<select required value={countryCode} onChange={(event) => { const code = event.target.value; setCountryCode(code); setCountry(({ NG: 'Nigeria', GH: 'Ghana', KE: 'Kenya', ZA: 'South Africa', GB: 'United Kingdom', US: 'United States', CA: 'Canada', AE: 'United Arab Emirates' } as Record<string,string>)[code]); }} className="mt-1.5 w-full rounded-xl border border-black/10 bg-white px-3 py-3 text-sm outline-none focus:border-[#D71920]"><option value="NG">Nigeria</option><option value="GH">Ghana</option><option value="KE">Kenya</option><option value="ZA">South Africa</option><option value="GB">United Kingdom</option><option value="US">United States</option><option value="CA">Canada</option><option value="AE">United Arab Emirates</option></select></label>
+                <label className="text-[11px] font-bold">Postcode (if applicable)<input maxLength={20} value={postalCode} onChange={(event) => setPostalCode(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Enter delivery postcode" /></label>
                 <label className="text-[11px] font-bold">Note to seller (optional)<textarea rows={3} maxLength={1000} value={buyerNote} onChange={(event) => setBuyerNote(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Delivery directions or product preferences." /></label>
               </div>
-              <div className="mt-5 border-t border-black/[.06] pt-4"><div className="flex items-start justify-between gap-4"><span className="pt-1 text-xs text-[#777]">Order totals by currency</span><div className="text-right">{Object.entries(currencyTotals).map(([currencyCode, amount]) => <strong key={currencyCode} className="block text-lg font-black">{formatMoney(amount, currencyCode)}</strong>)}</div></div><p className="mt-2 text-[10px] leading-5 text-[#999]">The seller may contact you about delivery arrangements. Any additional delivery charge must be agreed directly with the seller before payment.</p></div>
+              <div className="mt-5 border-t border-black/[.06] pt-4"><div className="flex items-start justify-between gap-4"><span className="pt-1 text-xs text-[#777]">Order totals by currency</span><div className="text-right">{Object.entries(currencyTotals).map(([currencyCode, amount]) => <strong key={currencyCode} className="block text-lg font-black">{formatMoney(amount, currencyCode)}</strong>)}</div></div><p className="mt-2 text-[10px] leading-5 text-[#999]">CJ shipping is included in the product price or shown separately in the order total, based on the seller's saved destination-country quote. Final carrier charges can vary; the seller must resolve any difference before fulfilment.</p></div>
               {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{error}</p>}
               {notice && <p role="status" className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{notice}</p>}
               <button disabled={busy || hasUnavailable || !lines.length} type="submit" className="mt-5 w-full rounded-full bg-[#D71920] px-5 py-4 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Creating your orders…' : !userId ? 'Sign in to place order' : 'Place order'}</button>
