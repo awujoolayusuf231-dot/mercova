@@ -257,18 +257,14 @@ async function refreshExchangeRate(admin: ReturnType<typeof createClient>, owner
   for (const source of sources ?? []) {
     const sourcePrice = Number(source.source_price);
     const margin = Number(source.margin_percent);
-    const shippingCost = Math.max(0, Number(source.shipping_cost_usd ?? 0));
-    const includedShipping = source.shipping_mode === "included" ? shippingCost : 0;
-    const shippingFee = source.shipping_mode === "separate" ? Math.ceil((shippingCost * rate) / 10) * 10 : 0;
-    const productPatch: Json = { shipping_fee: shippingFee };
     if (source.auto_update_price === true) {
       if (!Number.isFinite(sourcePrice) || sourcePrice < 0 || !Number.isFinite(margin) || margin < 0) continue;
-      productPatch.price = Math.ceil(((sourcePrice + includedShipping) * rate * (1 + margin / 100)) / 10) * 10;
+      const sellingPrice = Math.ceil((sourcePrice * rate * (1 + margin / 100)) / 10) * 10;
+      const { error: productError } = await admin.from("products").update({ price: sellingPrice })
+        .eq("id", source.product_id).eq("owner_id", ownerId);
+      if (productError) throw new Error("The exchange rate was saved, but a supplier product price could not be updated.");
       autoUpdatedProducts += 1;
     }
-    const { error: productError } = await admin.from("products").update(productPatch)
-      .eq("id", source.product_id).eq("owner_id", ownerId);
-    if (productError) throw new Error("The exchange rate was saved, but a supplier product's shipping or price could not be updated.");
     const { error: sourceUpdateError } = await admin.from("vendor_product_sources").update({
       exchange_rate: rate, exchange_rate_updated_at: fetchedAt,
     }).eq("id", source.id).eq("owner_id", ownerId);
