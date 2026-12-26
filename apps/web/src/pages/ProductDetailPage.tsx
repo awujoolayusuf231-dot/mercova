@@ -5,7 +5,7 @@ import AuthDialog from '../components/AuthDialog';
 
 type Variant = { id: string; variant_label: string; option_values: Record<string, string>; sku: string | null; price: number | null; stock_quantity: number | null; image_url: string | null; is_active: boolean; sort_order: number };
 type Product = {
-  id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; description: string | null;
+  id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; external_gallery_urls: string[] | null; description: string | null;
   short_description: string | null; price: number; compare_at_price: number | null; currency: string;
   stock_quantity: number | null; reserved_quantity: number; sku: string | null;
   categories: { name: string; slug: string } | null;
@@ -37,7 +37,7 @@ export default function ProductDetailPage() {
       setLoading(true);
       setError('');
       const { data, error: queryError } = await supabase.from('products')
-        .select('id,owner_id,owner_role,name,slug,external_image_url,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
+        .select('id,owner_id,owner_role,name,slug,external_image_url,external_gallery_urls,description,short_description,price,compare_at_price,currency,stock_quantity,reserved_quantity,sku,categories(name,slug),product_images(storage_path,alt_text,sort_order)')
         .eq('slug', slug).eq('status', 'published').eq('is_active', true).maybeSingle();
       if (!active) return;
       if (queryError) setError(queryError.message);
@@ -65,7 +65,7 @@ export default function ProductDetailPage() {
   const images = [...(product?.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order);
   const imageUrl = (path: string) => supabase.storage.from('product-images').getPublicUrl(path).data.publicUrl;
   const selectedVariant = variants.find((variant) => variant.id === selectedVariantId) ?? null;
-  const remoteImages = [product?.external_image_url, selectedVariant?.image_url].filter((url): url is string => Boolean(url && /^https:\/\//i.test(url)));
+  const remoteImages = [...new Set([product?.external_image_url, ...(product?.external_gallery_urls ?? []), selectedVariant?.image_url].filter((url): url is string => Boolean(url && /^https:\/\//i.test(url))))];
   const gallery = [...images.map((item) => ({ src: imageUrl(item.storage_path), alt: item.alt_text || product?.name || '' })), ...remoteImages.map((src) => ({ src, alt: product?.name || '' }))];
   const available = !product || (product.stock_quantity === null || product.stock_quantity - product.reserved_quantity > 0) && (!variants.length || Boolean(selectedVariant && (selectedVariant.stock_quantity === null || selectedVariant.stock_quantity > 0)));
   async function messageSeller() {

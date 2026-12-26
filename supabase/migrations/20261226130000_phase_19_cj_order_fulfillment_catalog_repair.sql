@@ -47,6 +47,51 @@ grant all on public.supplier_order_fulfillments to service_role;
 comment on table public.supplier_order_fulfillments is
   'Idempotent CJ Dropshipping order handoff records. CJ orders are created after Mercova payment confirmation and remain unpaid until the seller pays in MyCJ.';
 
+-- Preserve the CJ supplier gallery for older products that predate the mirrored-image flow.
+alter table public.products
+  add column if not exists external_gallery_urls jsonb not null default '[]'::jsonb;
+
+do $
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'products_external_gallery_urls_array_check'
+  ) then
+    alter table public.products
+      add constraint products_external_gallery_urls_array_check
+      check (jsonb_typeof(external_gallery_urls) = 'array');
+  end if;
+end $;
+
+with cj_galleries as (
+  select
+    p.id as product_id,
+    jsonb_agg(to_jsonb(g.url) order by g.first_position) as image_urls
+  from public.products p
+  join public.vendor_product_sources s on s.product_id = p.id and s.provider = 'cjdropshipping'
+  join public.vendor_supplier_catalogue_items c on c.id = s.catalogue_item_id
+  cross join lateral jsonb_array_elements_text(
+    case when jsonb_typeof(c.product_data->'productImageSet') = 'array'
+      then c.product_data->'productImageSet' else '[]'::jsonb end
+  ) with ordinality as raw_image(url, position)
+  join lateral (
+    select raw_image.url, min(raw_image.position) as first_position
+  ) g on true
+  where raw_image.url ~ '^https://([a-z0-9-]+\.)*cjdropshipping\.com/'
+  group by p.id
+)
+update public.products p
+set external_image_url = coalesce(g.image_urls->>0, p.external_image_url),
+    external_gallery_urls = coalesce((
+      select jsonb_agg(to_jsonb(image_url) order by position)
+      from jsonb_array_elements_text(g.image_urls) with ordinality as gallery(image_url, position)
+      where position > 1
+    ), '[]'::jsonb),
+    updated_at = now()
+from cj_galleries g
+where p.id = g.product_id
+  and p.external_gallery_urls = '[]'::jsonb
+  and not exists (select 1 from public.product_images pi where pi.product_id = p.id);
+
 -- Repair previously imported CJ listings whose private supplier record has the full HTML description
 -- but whose public Mercova product row was created without it.
 with cj_descriptions as (
