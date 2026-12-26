@@ -73,8 +73,19 @@ async function cjRequest(path: string, token?: string, body?: Json): Promise<Jso
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!result.ok) throw new Error("CJ service returned HTTP " + result.status + ". Please try again shortly.");
-  const payload = await result.json() as Json;
+  const responseText = await result.text();
+  let payload: Json = {};
+  try {
+    payload = responseText ? JSON.parse(responseText) as Json : {};
+  } catch {
+    if (!result.ok) throw new Error("CJ service returned HTTP " + result.status + " with an unreadable response. Please retry or contact CJ support.");
+    throw new Error("CJ returned an invalid response. Please retry.");
+  }
+  if (!result.ok) {
+    const detail = typeof payload.message === "string" ? payload.message
+      : typeof payload.error === "string" ? payload.error : "";
+    throw new Error("CJ service returned HTTP " + result.status + (detail ? ": " + detail.slice(0, 220) : ". Please try again shortly."));
+  }
   if (payload.success === false || payload.result === false || (payload.code !== undefined && Number(payload.code) !== 200 && Number(payload.code) !== 0)) {
     const message = typeof payload.message === "string" ? payload.message : "CJ rejected the request.";
     throw new Error(message.slice(0, 240));
