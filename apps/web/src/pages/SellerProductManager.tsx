@@ -164,7 +164,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
       price: finalPrice, compare_at_price: numericCompare, stock_quantity: numericStock,
       external_image_url: externalImage.trim() || null,
       ...(source ? {
-        shipping_mode: 'separate', shipping_fee: numericShippingFee,
+        shipping_mode: 'seller_arranged', shipping_fee: numericShippingFee,
         shipping_country_code: null,
         shipping_method: 'CJ live international quote', shipping_eta: null,
         shipping_quote_updated_at: null,
@@ -175,7 +175,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
 
     if (source) {
       const { error: sourceError } = await supabase.from('vendor_product_sources').update({
-        margin_percent: numericMargin, auto_update_price: autoPrice, shipping_mode: 'separate',
+        margin_percent: numericMargin, auto_update_price: autoPrice, shipping_mode: 'seller_arranged',
         shipping_cost_usd: 0,
         shipping_country_code: null,
         shipping_postal_code: null,
