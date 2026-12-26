@@ -395,15 +395,22 @@ Deno.serve(async (req: Request) => {
       const cjQuotes: Json[] = [];
       const exchangeRateBySeller = new Map<string, number>();
       const tokenBySeller = new Map<string, string>();
+      const sourceByProduct = new Map<string, Json | null>();
+      const productDetailBySellerProduct = new Map<string, Json>();
 
       for (const line of items) {
         const productId = String(line.product_id ?? "");
         const product = productById.get(productId);
         if (!product) continue;
-        const { data: source, error: sourceError } = await admin.from("vendor_product_sources")
-          .select("owner_id,external_product_id,variant_data")
-          .eq("product_id", productId).eq("provider", "cjdropshipping").maybeSingle();
-        if (sourceError) throw new Error("Could not verify the CJ supplier mapping for " + productId + ".");
+        let source = sourceByProduct.get(productId);
+        if (!sourceByProduct.has(productId)) {
+          const { data: savedSource, error: sourceError } = await admin.from("vendor_product_sources")
+            .select("owner_id,external_product_id,variant_data")
+            .eq("product_id", productId).eq("provider", "cjdropshipping").maybeSingle();
+          if (sourceError) throw new Error("Could not verify the CJ supplier mapping for " + productId + ".");
+          source = savedSource ? asRecord(savedSource) : null;
+          sourceByProduct.set(productId, source);
+        }
         if (!source) continue;
 
         if (!destinationCode) throw new Error("Enter a supported international delivery country before ordering CJ Dropshipping products.");
@@ -435,8 +442,13 @@ Deno.serve(async (req: Request) => {
           token = await accessToken(admin, connection);
           tokenBySeller.set(sellerId, token);
         }
-        const detailPayload = await cjRequest("/product/productDetail/query", token, { id: source.external_product_id });
-        const detail = asRecord(detailPayload.data);
+        const detailKey = sellerId + ":" + String(source.external_product_id);
+        let detail = productDetailBySellerProduct.get(detailKey);
+        if (!detail) {
+          const detailPayload = await cjRequest("/product/productDetail/query", token, { id: source.external_product_id });
+          detail = asRecord(detailPayload.data);
+          productDetailBySellerProduct.set(detailKey, detail);
+        }
         const inventoryRows = (Array.isArray(detail.variantInventory) ? detail.variantInventory.map(asRecord) : [])
           .filter((entry) => String(entry.vid ?? "") === cjVariantId)
           .flatMap((entry) => Array.isArray(entry.inventory) ? entry.inventory.map(asRecord) : []);
