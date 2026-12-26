@@ -348,6 +348,21 @@ Deno.serve(async (req: Request) => {
       }
       if (!checkoutId || !items.length || items.length > 50) return response({ error: "Your checkout session or cart is invalid. Refresh your cart and try again." }, 400);
       if (postalCode.length < 2 || !/^[A-Za-z0-9\s-]{2,20}$/.test(postalCode)) return response({ error: "Enter a valid delivery postcode before placing your order." }, 400);
+      const { data: existingOrders, error: existingOrdersError } = await admin.from("orders")
+        .select("id,order_number,seller_id,seller_store_name_snapshot,currency,total_amount,shipping_total,status,created_at")
+        .eq("buyer_id", ownerId).eq("checkout_id", checkoutId).order("created_at", { ascending: true });
+      if (existingOrdersError) throw new Error("Could not check whether this checkout was already placed.");
+      if (existingOrders?.length) {
+        return response({
+          success: true,
+          reused: true,
+          orders: existingOrders.map((order) => ({
+            id: order.id, order_number: order.order_number, seller_id: order.seller_id,
+            seller_name: order.seller_store_name_snapshot, currency: String(order.currency).trim(),
+            total_amount: order.total_amount, shipping_total: order.shipping_total, status: order.status,
+          })),
+        });
+      }
       if (destinationCode === "NG" && items.length) {
         const productIds = [...new Set(items.map((line) => String(line.product_id ?? "")).filter(Boolean))];
         const { data: localSources, error: localSourceError } = await admin.from("vendor_product_sources")
