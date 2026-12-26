@@ -39,6 +39,36 @@ set shipping_mode = 'separate',
     shipping_quote_expires_at = null
 where provider = 'cjdropshipping';
 
+-- Keep the legacy authenticated checkout available for manual products, but
+-- require the server-verified CJ quote path for every CJ-sourced product.
+do $guard$
+declare
+  v_definition text;
+  v_marker text := '  for v_product in';
+  v_guard text := $guard_sql$
+  if exists (
+    select 1
+    from jsonb_to_recordset(p_items) as x(product_id uuid, quantity integer, variant_id uuid)
+    join public.vendor_product_sources s
+      on s.product_id = x.product_id and s.provider = 'cjdropshipping'
+  ) and current_setting('request.jwt.claim.cj_checkout_verified', true) is distinct from 'true' then
+    raise exception 'CJ product orders must use Mercova live international shipping checkout.'
+      using errcode = '23514';
+  end if;
+
+$guard_sql$;
+begin
+  v_definition := pg_get_functiondef('public.create_marketplace_orders(uuid,jsonb,jsonb,text)'::regprocedure);
+  if position('request.jwt.claim.cj_checkout_verified' in v_definition) = 0 then
+    if position(v_marker in v_definition) = 0 then
+      raise exception 'Could not locate the legacy checkout loop for the CJ quote guard.';
+    end if;
+    v_definition := replace(v_definition, v_marker, v_guard || v_marker);
+    execute v_definition;
+  end if;
+end
+$guard$;
+
 create or replace function public.create_marketplace_orders_with_cj_shipping(
   p_checkout_id uuid,
   p_items jsonb,
@@ -138,6 +168,7 @@ begin
       using errcode = '23514';
   end if;
 
+  perform set_config('request.jwt.claim.cj_checkout_verified', 'true', true);
   v_result := public.create_marketplace_orders(
     p_checkout_id, p_items, v_rpc_address, p_buyer_note
   );
@@ -210,8 +241,8 @@ begin
 end;
 $function$;
 
-revoke all on function public.create_marketplace_orders(uuid, jsonb, jsonb, text) from public, anon, authenticated;
-grant execute on function public.create_marketplace_orders(uuid, jsonb, jsonb, text) to service_role;
+revoke all on function public.create_marketplace_orders(uuid, jsonb, jsonb, text) from public, anon;
+grant execute on function public.create_marketplace_orders(uuid, jsonb, jsonb, text) to authenticated, service_role;
 
 revoke all on function public.create_marketplace_orders_with_cj_shipping(uuid, jsonb, jsonb, text, jsonb, uuid) from public, anon, authenticated;
 grant execute on function public.create_marketplace_orders_with_cj_shipping(uuid, jsonb, jsonb, text, jsonb, uuid) to service_role;
