@@ -7,7 +7,8 @@ type Variant = { id: string; variant_label: string; option_values: Record<string
 type Product = {
   id: string; owner_id: string; owner_role: string; name: string; slug: string; external_image_url: string | null; description: string | null;
   short_description: string | null; price: number; compare_at_price: number | null; currency: string;
-  stock_quantity: number | null; reserved_quantity: number; sku: string | null;\n  shipping_mode: 'seller_arranged' | 'included' | 'separate'; shipping_fee: number; shipping_country_code: string | null; shipping_method: string | null; shipping_eta: string | null; shipping_quote_expires_at: string | null;
+  stock_quantity: number | null; reserved_quantity: number; sku: string | null;
+  shipping_mode: 'seller_arranged' | 'included' | 'separate'; shipping_fee: number; shipping_country_code: string | null; shipping_method: string | null; shipping_eta: string | null; shipping_quote_expires_at: string | null;
   categories: { name: string; slug: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
 };
