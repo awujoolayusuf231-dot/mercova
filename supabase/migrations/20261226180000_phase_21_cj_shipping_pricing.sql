@@ -238,70 +238,7 @@ begin
 
     if coalesce(v_product.shipping_mode, 'seller_arranged') in ('included','separate') then
       if length(trim(coalesce(p_shipping_address->>'postal_code',''))) = 0
-         or (p_shipping_address->>'postal_code') !~ '^[0-9[:space:][:punct:]]+
-        raise exception 'This CJ product is configured for a different delivery country. Choose a product that ships to your destination or contact the seller.' using errcode = '23514';
-      end if;
-      if v_product.shipping_quote_expires_at is null or v_product.shipping_quote_expires_at <= now() then
-        raise exception 'The seller shipping quote for a product in your cart has expired. Ask the seller to refresh its CJ shipping quote before ordering.' using errcode = '23514';
-      end if;
-    end if;
-    if coalesce(v_product.shipping_mode, 'seller_arranged') = 'separate' and coalesce(v_product.shipping_fee,0) <= 0 then
-      raise exception 'A separate shipping fee is missing for a product in your cart. Contact the seller before ordering.' using errcode = '23514';
-    end if;
-
-    insert into public.order_items (
-      order_id, product_id, product_variant_id, variant_snapshot,
-      product_name_snapshot, product_slug_snapshot, product_sku_snapshot,
-      product_image_path_snapshot, quantity, unit_price, line_total, inventory_reserved,
-      shipping_unit_price, shipping_line_total, shipping_mode_snapshot,
-      shipping_method_snapshot, shipping_eta_snapshot
-    ) values (
-      v_order_id, v_product.id, v_product.variant_id, v_product.variant_snapshot,
-      v_product.name, v_product.slug, v_product.order_sku,
-      v_product.image_path, v_product.quantity, v_product.effective_price,
-      round(v_product.effective_price * v_product.quantity, 2), v_product.stock_quantity is not null,
-      case when coalesce(v_product.shipping_mode,'seller_arranged') = 'separate' then v_product.shipping_fee else 0 end,
-      case when coalesce(v_product.shipping_mode,'seller_arranged') = 'separate' then round(v_product.shipping_fee * v_product.quantity,2) else 0 end,
-      coalesce(v_product.shipping_mode,'seller_arranged'), v_product.shipping_method, v_product.shipping_eta
-    );
-
-    if v_product.stock_quantity is not null then
-      update public.products
-      set reserved_quantity = reserved_quantity + v_product.quantity
-      where id = v_product.id;
-    end if;
-
-    v_group_subtotal := v_group_subtotal + round(v_product.effective_price * v_product.quantity, 2);
-    if coalesce(v_product.shipping_mode,'seller_arranged') = 'separate' then
-      v_group_shipping_total := v_group_shipping_total + round(v_product.shipping_fee * v_product.quantity, 2);
-    end if;
-    update public.orders
-    set subtotal = v_group_subtotal, shipping_total = v_group_shipping_total,
-        total_amount = v_group_subtotal + v_group_shipping_total
-    where id = v_order_id;
-  end loop;
-
-  if v_processed <> v_requested then
-    raise exception 'One or more products in your cart are no longer available. Refresh your cart.' using errcode = '23514';
-  end if;
-  if v_order_id is null then raise exception 'Your cart could not be converted into an order.' using errcode = '23514'; end if;
-
-  v_result := v_result || jsonb_build_array(jsonb_build_object(
-    'id', v_order_id, 'order_number', v_order_number, 'seller_id', (select o.seller_id from public.orders o where o.id = v_order_id),
-    'seller_name', (select o.seller_store_name_snapshot from public.orders o where o.id = v_order_id),
-    'currency', (select trim(o.currency) from public.orders o where o.id = v_order_id),
-    'total_amount', v_group_subtotal + v_group_shipping_total, 'shipping_total', v_group_shipping_total, 'status', 'pending_payment'
-  ));
-
-  insert into public.order_events(order_id, actor_id, event_type, to_status, note)
-  select o.id, v_buyer, 'order_created', 'pending_payment', 'Customer placed an order.'
-  from public.orders o where o.buyer_id = v_buyer and o.checkout_id = p_checkout_id;
-
-  return jsonb_build_object('orders', v_result, 'reused', false);
-end;
-$function$
-
- then
+         or (p_shipping_address->>'postal_code') !~ '^[0-9[:space:][:punct:]]+$' then
         raise exception 'Enter a valid delivery postcode containing only numbers, symbols and spaces for CJ shipping.' using errcode = '22023';
       end if;
       if v_destination_code is null or upper(trim(coalesce(v_product.shipping_country_code,''))) <> v_destination_code then
@@ -365,4 +302,5 @@ $function$
 
   return jsonb_build_object('orders', v_result, 'reused', false);
 end;
-$function$;
+$function$
+;
