@@ -345,6 +345,12 @@ Deno.serve(async (req: Request) => {
         else mergedItems.set(key, { ...line, product_id: productId, variant_id: variantId || null });
       }
       const items = [...mergedItems.values()];
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (!uuidPattern.test(checkoutId) || !items.length || items.length > 50 ||
+          items.some((line) => !uuidPattern.test(String(line.product_id ?? "")) ||
+            !Number.isInteger(Number(line.quantity)) || Number(line.quantity) < 1 || Number(line.quantity) > 99)) {
+        return response({ error: "Your checkout session or cart is invalid. Refresh your cart and try again." }, 400);
+      }
       const address = asRecord(input.shippingAddress);
       const postalCode = String(address.postal_code ?? "").trim().slice(0, 20);
       let destinationCode = "";
@@ -357,7 +363,6 @@ Deno.serve(async (req: Request) => {
           // Manual-only checkouts do not require a CJ destination code.
         }
       }
-      if (!checkoutId || !items.length || items.length > 50) return response({ error: "Your checkout session or cart is invalid. Refresh your cart and try again." }, 400);
       if (postalCode.length < 2 || !/^[A-Za-z0-9\s-]{2,20}$/.test(postalCode)) return response({ error: "Enter a valid delivery postcode before placing your order." }, 400);
       const { data: existingOrders, error: existingOrdersError } = await admin.from("orders")
         .select("id,order_number,seller_id,seller_store_name_snapshot,currency,total_amount,shipping_total,status,created_at")
