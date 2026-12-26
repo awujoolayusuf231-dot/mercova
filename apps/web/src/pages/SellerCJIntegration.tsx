@@ -92,8 +92,6 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
   const [marginPercent, setMarginPercent] = useState('30');
   const [autoUpdatePrice, setAutoUpdatePrice] = useState(true);
   const [manualSellingPrice, setManualSellingPrice] = useState('');
-  const [shippingMode, setShippingMode] = useState<'included' | 'separate'>('separate');
-  const [shippingFeeNgn, setShippingFeeNgn] = useState('');
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -195,10 +193,9 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
     if (!item.source_price || Number(item.source_price) <= 0) { setError('CJ did not provide a valid supplier price for this product.'); return; }
     if (!exchangeRate || !Number.isFinite(exchangeRate.rate) || exchangeRate.rate <= 0) { setError('A current USD/NGN exchange rate is required before creating this listing.'); return; }
     if (!Number.isFinite(margin) || margin < 0 || margin > 1000) { setError('Enter a profit margin between 0 and 1000 percent.'); return; }
-    const flatShippingFee = 0;
     if (!Number.isFinite(price) || price <= 0) { setError('Enter a valid selling price.'); return; }
     const minimumLandedCost = Number(item.source_price) * exchangeRate.rate;
-    if (price < minimumLandedCost) { setError('Selling price cannot be below the supplier cost' + (shippingMode === 'included' ? ' plus included shipping' : '') + '.'); return; }
+    if (price < minimumLandedCost) { setError('Selling price cannot be below the supplier cost.'); return; }
     setBusy(true);
     let productId = '';
     try {
@@ -297,7 +294,6 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
       setNotice(item.title + ' has been added to My Products as a draft. ' + detailDescription.length + ' description characters and ' + variants.length + ' variants were imported.' + imageNotice + ' Edit the listing and submit it for Mercova review when ready.');
       setPublishingItemId(null);
       setManualSellingPrice('');
-      setShippingFeeNgn('');
       onProductCreated?.();
     } catch (caught) {
       if (productId) await supabase.from('products').delete().eq('id', productId);
@@ -404,7 +400,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
           <div className="flex flex-wrap items-center gap-4">
             {item.image_url ? <img src={item.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-16 w-16 rounded-lg bg-[#f5f5f5] object-contain" /> : <div className="grid h-16 w-16 place-items-center rounded-lg bg-[#f5f5f5] text-[9px] text-[#aaa]">No image</div>}
             <div className="min-w-[160px] flex-1"><p className="text-xs font-extrabold">{item.title}</p><p className="mt-1 text-[10px] text-[#888]">CJ ID: {item.external_product_id} · SKU: {item.external_sku || '—'}</p><p className="mt-1 text-[10px] text-[#888]">{item.variant_data?.length ?? 0} variant record(s) · {usd(item.source_price)}</p></div>
-            <div className="flex flex-wrap gap-2"><button disabled={busy || !exchangeRate || !item.source_price} type="button" onClick={() => { setPublishingItemId(publishingItemId === item.id ? null : item.id); setListingCategoryId(categories[0]?.id ?? ''); setMarginPercent('30'); setAutoUpdatePrice(true); setManualSellingPrice(''); setShippingFeeNgn(''); setShippingMode('separate'); }} className="rounded-full bg-[#D71920] px-4 py-2 text-[10px] font-extrabold text-white disabled:opacity-50">{publishingItemId === item.id ? 'Close listing form' : 'Add to My Products'}</button><button disabled={busy} type="button" onClick={() => void removeItem(item)} className="rounded-full border border-black/10 px-4 py-2 text-[10px] font-bold text-[#777] disabled:opacity-50">Remove</button></div>
+            <div className="flex flex-wrap gap-2"><button disabled={busy || !exchangeRate || !item.source_price} type="button" onClick={() => { setPublishingItemId(publishingItemId === item.id ? null : item.id); setListingCategoryId(categories[0]?.id ?? ''); setMarginPercent('30'); setAutoUpdatePrice(true); setManualSellingPrice(''); }} className="rounded-full bg-[#D71920] px-4 py-2 text-[10px] font-extrabold text-white disabled:opacity-50">{publishingItemId === item.id ? 'Close listing form' : 'Add to My Products'}</button><button disabled={busy} type="button" onClick={() => void removeItem(item)} className="rounded-full border border-black/10 px-4 py-2 text-[10px] font-bold text-[#777] disabled:opacity-50">Remove</button></div>
           </div>
           {publishingItemId === item.id && <div className="mt-4 rounded-xl bg-[#fafafa] p-4">
             <p className="text-xs font-extrabold">Create Mercova product draft</p>
