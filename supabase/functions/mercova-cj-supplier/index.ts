@@ -374,7 +374,8 @@ Deno.serve(async (req: Request) => {
       if (!productId || productId.length > 200) return response({ error: "A valid CJ product ID is required." }, 400);
       const connection = await getConnection(admin, ownerId);
       const token = await accessToken(admin, connection);
-      const myProductStatus = await ensureCJProductInMyProducts(token, productId);
+      // Catalogue import is independent of supplier-side My Products and freight.
+      // CJ My Products preparation is deferred until a paid order is fulfilled.
       const detailsPayload = await cjRequest("/product/query?pid=" + encodeURIComponent(productId) + "&features=enable_combine", token);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const variantsPayload = await cjRequest("/product/variant/query?pid=" + encodeURIComponent(productId), token);
@@ -428,7 +429,6 @@ Deno.serve(async (req: Request) => {
       if (typeof details.description !== "string" || !details.description.trim()) {
         details.description = fallbackDescription;
       }
-      details.mercovaMyProductStatus = myProductStatus;
       const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? details.nameen ?? input.title ?? "CJ product").slice(0, 200);
       const sku = String(details.productSku ?? details.sku ?? input.sku ?? "").slice(0, 200);
       const image = typeof details.bigImage === "string" ? details.bigImage : (typeof details.bigimg === "string" ? details.bigimg : (typeof input.imageUrl === "string" ? input.imageUrl : null));
@@ -624,6 +624,11 @@ Deno.serve(async (req: Request) => {
           if (vid) inventoryByVariant.set(vid, inventory);
         }
       }
+      const address = asRecord(order.shipping_address);
+      const destinationCode = countryCodeForCJ(address.country_code || address.countryCode || address.country);
+      const countryName = String(address.country ?? "").trim().slice(0, 50);
+      const postalCode = String(address.postal_code ?? address.postalCode ?? address.zip ?? "").trim().slice(0, 20);
+      if (!postalCode) throw new Error("The buyer's delivery postcode is required before submitting this order to CJ.");
       const variantRows = productVariants ?? [];
       const groupedLines = new Map<string, { products: Json[]; itemCount: number }>();
 
@@ -650,18 +655,58 @@ Deno.serve(async (req: Request) => {
         if (!variantId) {
           throw new Error("A CJ variant ID is missing for one of the ordered products. Reopen the listing, refresh its CJ variants and ensure the buyer selects a valid option before checkout.");
         }
-        let origin = variantOriginCode(sourceVariant ?? {});
-        if (!origin) {
-          const inventoryRows = inventoryByVariant.get(variantId) ?? [];
-          const availableInventory = inventoryRows.filter((row) => typeof row.countryCode === "string" && String(row.countryCode).trim());
-          const inStock = availableInventory.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? 0) > 0);
-          const chosenInventory = (inStock.length ? inStock : availableInventory).sort((a, b) =>
-            Number(b.cjInventory ?? b.totalInventory ?? b.inventoryNum ?? 0) - Number(a.cjInventory ?? a.totalInventory ?? a.inventoryNum ?? 0)
-          )[0];
-          if (!chosenInventory) {
-            throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check the product inventory in the connected CJ account before retrying.");
+        const inventoryRows = inventoryByVariant.get(variantId) ?? [];
+        const variantInventories = Array.isArray(sourceVariant?.inventories)
+          ? sourceVariant.inventories.map(asRecord)
+          : [];
+        const allInventories = [...variantInventories, ...inventoryRows];
+        const stockedInventories = allInventories.filter((row) =>
+          Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0
+        );
+        const candidateRows = stockedInventories.length ? stockedInventories : allInventories;
+        const candidateOrigins = [...new Set(candidateRows
+          .map((row) => row.countryCode ?? row.country)
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim().toUpperCase())
+          .filter((value) => /^[A-Z]{2}$/.test(value)))];
+        const preferredOrigin = variantOriginCode(sourceVariant ?? {});
+        if (preferredOrigin && !candidateOrigins.includes(preferredOrigin)) candidateOrigins.unshift(preferredOrigin);
+        if (!candidateOrigins.length) {
+          throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check its inventory in the connected CJ account.");
+        }
+
+        // Try each stocked warehouse because the first warehouse may not serve
+        // the buyer's destination even when another origin does.
+        let origin: string | null = null;
+        let lastRouteError = "";
+        for (const candidateOrigin of candidateOrigins) {
+          try {
+            const routePayload = await cjRequest("/logistic/freightCalculate", token, {
+              startCountryCode: candidateOrigin,
+              endCountryCode: destinationCode,
+              products: [{ vid: variantId, quantity: Number(item.quantity) }],
+              zip: postalCode,
+            });
+            const routeOptions = Array.isArray(routePayload.data)
+              ? routePayload.data.map(asRecord).filter((option) =>
+                  typeof option.logisticName === "string" && String(option.logisticName).trim()
+                )
+              : [];
+            if (routeOptions.length) {
+              origin = candidateOrigin;
+              break;
+            }
+          } catch (routeError) {
+            lastRouteError = routeError instanceof Error ? routeError.message : "CJ route lookup failed.";
           }
-          origin = countryCodeForCJ(chosenInventory.countryCode);
+        }
+        if (!origin) {
+          throw new Error(
+            "CJ has no available shipping method for this product to " + countryName +
+            ". Mercova checked stocked warehouses: " + candidateOrigins.join(", ") +
+            (lastRouteError ? ". Last CJ response: " + lastRouteError.slice(0, 180) : "") +
+            ". Choose a product with a supported route or available warehouse."
+          );
         }
         const group = groupedLines.get(origin) ?? { products: [], itemCount: 0 };
         group.products.push({
@@ -675,12 +720,9 @@ Deno.serve(async (req: Request) => {
 
       if (!groupedLines.size) return response({ error: "No CJ Dropshipping product mappings were found for this order. Check that the products were imported from the connected CJ account." }, 422);
 
-      const address = asRecord(order.shipping_address);
-      const destinationCode = countryCodeForCJ(address.country_code || address.countryCode || address.country);
       const customerName = String(address.full_name ?? address.name ?? "").trim().slice(0, 50);
       const addressLine1 = String(address.address_line1 ?? address.address ?? address.street ?? "").trim().slice(0, 500);
       const city = String(address.city ?? "").trim().slice(0, 50);
-      const countryName = String(address.country ?? "").trim().slice(0, 50);
       const phone = String(address.phone ?? "").trim().slice(0, 20);
       if (!customerName || !addressLine1 || !city || !countryName) {
         throw new Error("The buyer delivery address is incomplete. A recipient name, address, city and country are required by CJ.");
