@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 
 type OrderItem = { id: string; product_variant_id?: string | null; product_name_snapshot: string; product_sku_snapshot: string | null; quantity: number; unit_price: number; line_total: number; shipping_line_total: number; shipping_method_snapshot: string | null; shipping_eta_snapshot: string | null; variant_snapshot?: { label?: string; options?: Record<string, string> } | null; products?: { vendor_product_sources?: { provider: string }[] | null; product_variants?: { id: string; external_variant_id: string | null; sku: string | null; variant_label: string; option_values: Record<string, string>; is_active: boolean }[] | null } | null };
-type CJFulfillment = { id: string; provider: string; status: string; from_country_code: string; cj_order_number: string | null; cj_order_status: string | null; logistic_name: string | null; shipping_cost_usd: number | null; shipping_eta: string | null; last_error: string | null; attempt_count: number; submitted_at: string | null };
+type CJFulfillment = { id: string; provider: string; status: string; from_country_code: string; cj_order_number: string | null; cj_order_status: string | null; logistic_name: string | null; shipping_cost_usd: number | null; shipping_quote_ngn: number | null; shipping_eta: string | null; tracking_number: string | null; tracking_provider: string | null; tracking_url: string | null; last_tracking_sync_at: string | null; delivered_at: string | null; last_error: string | null; attempt_count: number; submitted_at: string | null };
 type OrderEvent = { id: string; event_type: string; note: string | null; created_at: string };
 type SellerOrder = {
   id: string;
@@ -121,7 +121,7 @@ export default function SellerOrders() {
     }
     setAuthorized(true);
     const { data, error: loadError, count } = await supabase.from('orders')
-      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),order_payment_evidence(id,storage_path,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)', { count: 'exact' })
+      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),order_payment_evidence(id,storage_path,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_quote_ngn,shipping_eta,tracking_number,tracking_provider,tracking_url,last_tracking_sync_at,delivered_at,last_error,attempt_count,submitted_at)', { count: 'exact' })
       .eq('seller_id', auth.user.id)
       .order('created_at', { ascending: false })
       .range(0, 19);
@@ -151,7 +151,7 @@ export default function SellerOrders() {
     setLoadingMoreOrders(true);
     const from = orders.length;
     const { data, error: queryError } = await supabase.from('orders')
-      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)')
+      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_quote_ngn,shipping_eta,tracking_number,tracking_provider,tracking_url,last_tracking_sync_at,delivered_at,last_error,attempt_count,submitted_at)')
       .eq('seller_id', orderOwnerId)
       .order('created_at', { ascending: false }).range(from, from + 19);
     if (queryError) setError('More orders could not be loaded: ' + queryError.message);
@@ -204,6 +204,20 @@ export default function SellerOrders() {
     return references.length
       ? 'CJ order created: ' + references.join(', ') + '. Open your CJ account to review the shipping cost, add the order to cart, confirm and pay. Mercova has not charged your CJ balance.'
       : 'CJ order submission is already in progress. Refresh this order in a moment.';
+  }
+
+  async function syncCJTracking(order: SellerOrder) {
+    setBusyId(order.id);
+    setError('');
+    setNotice('');
+    const { data, error: invokeError } = await supabase.functions.invoke('mercova-cj-supplier', {
+      body: { action: 'sync_tracking', orderId: order.id },
+    });
+    if (invokeError) setError('CJ tracking could not be synchronized: ' + invokeError.message);
+    else if (data?.error) setError(String(data.error));
+    else setNotice(String(data?.message ?? 'CJ tracking synchronized.'));
+    await loadOrders();
+    setBusyId('');
   }
 
   async function saveCJVariant(order: SellerOrder, item: OrderItem) {
@@ -365,11 +379,15 @@ export default function SellerOrders() {
                   {(hasCJProducts(order) || (order.supplier_order_fulfillments?.length ?? 0) > 0) && <section className="mt-4 rounded-xl border border-[#d71920]/20 bg-[#fffafa] p-4">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div><p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">CJ DROPSHIPPING FULFILLMENT</p><p className="mt-1 text-xs leading-5 text-[#666]">Payment-confirmed CJ products are sent to the connected product-owner CJ account. The CJ order is created unpaid for the owner to review and process.</p>{order.payment_status !== 'confirmed' && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[10px] font-bold text-amber-900">Awaiting your payment verification. CJ submission starts only after you confirm that the buyer's payment has actually arrived.</p>}</div>
-                      {order.payment_status === 'confirmed' && ['paid','processing'].includes(order.status) && ((order.supplier_order_fulfillments?.length ?? 0) === 0 || (order.supplier_order_fulfillments?.some((item) => item.status !== 'submitted') ?? false)) && <button disabled={busy} type="button" onClick={() => void syncCJOrder(order)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Sending…' : (order.supplier_order_fulfillments?.some((item) => item.status === 'failed') ? 'Retry CJ submission' : 'Send order to CJ')}</button>}
+                      <div className="flex flex-wrap gap-2">
+                        {order.payment_status === 'confirmed' && ['paid','processing'].includes(order.status) && ((order.supplier_order_fulfillments?.length ?? 0) === 0 || (order.supplier_order_fulfillments?.some((item) => item.status !== 'submitted') ?? false)) && <button disabled={busy} type="button" onClick={() => void syncCJOrder(order)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Sending…' : (order.supplier_order_fulfillments?.some((item) => item.status === 'failed') ? 'Retry CJ submission' : 'Send order to CJ')}</button>}
+                        {(order.supplier_order_fulfillments?.some((item) => item.status === 'submitted') ?? false) && <button disabled={busy} type="button" onClick={() => void syncCJTracking(order)} className="rounded-full border border-[#D71920]/30 bg-white px-4 py-2.5 text-[10px] font-extrabold text-[#D71920] disabled:opacity-50">{busy ? 'Syncing…' : 'Sync CJ tracking'}</button>}
+                      </div>
                     </div>
                     {(order.supplier_order_fulfillments ?? []).map((fulfillment) => <div key={fulfillment.id} className="mt-3 rounded-lg border border-black/[.06] bg-white p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-extrabold">{fulfillment.cj_order_number || 'CJ order · ' + fulfillment.from_country_code}</p><span className="rounded-full bg-[#f4f4f4] px-2.5 py-1 text-[9px] font-bold">{fulfillment.status === 'submitted' ? 'Created in CJ' : fulfillment.status === 'failed' ? 'Submission failed' : 'Submission in progress'}</span></div>
-                      {fulfillment.status === 'submitted' && <p className="mt-2 text-[10px] leading-5 text-[#666]">CJ status: {fulfillment.cj_order_status || 'CREATED'} · Shipping: {fulfillment.logistic_name || 'Selected by CJ'}{fulfillment.shipping_cost_usd != null ? ' · Freight USD ' + Number(fulfillment.shipping_cost_usd).toFixed(2) : ''}{fulfillment.shipping_eta ? ' · ETA ' + fulfillment.shipping_eta : ''}</p>}
+                      {fulfillment.status === 'submitted' && <p className="mt-2 text-[10px] leading-5 text-[#666]">CJ status: {fulfillment.cj_order_status || 'CREATED'} · Shipping: {fulfillment.logistic_name || 'Selected by CJ'}{fulfillment.shipping_cost_usd != null ? ' · Freight USD ' + Number(fulfillment.shipping_cost_usd).toFixed(2) : ''}{fulfillment.shipping_quote_ngn != null ? ' · Freight quote ₦' + Number(fulfillment.shipping_quote_ngn).toLocaleString('en-NG') : ''}{fulfillment.shipping_eta ? ' · ETA ' + fulfillment.shipping_eta : ''}</p>}
+                      {fulfillment.tracking_number && <div className="mt-2 rounded-lg bg-blue-50 p-3"><p className="text-[10px] font-extrabold text-blue-900">CJ shipment tracking</p><p className="mt-1 break-all text-xs font-bold text-blue-900">{fulfillment.tracking_number}</p><p className="mt-1 text-[10px] text-blue-800">{fulfillment.tracking_provider || fulfillment.logistic_name || 'CJ logistics'} · {fulfillment.cj_order_status}</p>{fulfillment.tracking_url && <a href={fulfillment.tracking_url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[10px] font-bold text-[#D71920] underline">Track shipment ↗</a>}{fulfillment.last_tracking_sync_at && <p className="mt-1 text-[9px] text-blue-700">Last synced {new Date(fulfillment.last_tracking_sync_at).toLocaleString()}</p>}</div>}
                       {fulfillment.status === 'failed' && fulfillment.last_error && <p className="mt-2 text-[10px] leading-5 text-red-700">{fulfillment.last_error}</p>}
                     </div>)}
                     {['shipped','delivered','completed'].includes(order.status) && !(order.supplier_order_fulfillments?.length) && <p className="mt-3 text-[10px] leading-5 text-amber-800">This Mercova order is already marked as shipped. It was not automatically submitted to CJ to avoid creating a duplicate shipment. Check the CJ account before taking further action.</p>}
