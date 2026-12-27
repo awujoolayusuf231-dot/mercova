@@ -12,11 +12,11 @@ The scheduled endpoint uses a dedicated secret header. It does not use or expose
 2. In Supabase Dashboard → Edge Functions → Secrets, add:
    - Name: `MERCOVA_CJ_TRACKING_CRON_SECRET`
    - Value: the generated secret.
-3. In Supabase SQL Editor, store the exact same cron value in Vault, and store your Supabase project secret key as `secret_key` (use the project secret/service-role key, never the publishable key):
+3. In Supabase SQL Editor, store the exact same cron value in Vault, and store your Supabase project secret key as `mercova_supabase_secret_key` (use the project secret/service-role key, never the publishable key):
 
 ```sql
 select vault.create_secret('<same-generated-cron-secret>', 'mercova_cj_tracking_cron_secret');
-select vault.create_secret('<supabase-project-secret-key>', 'secret_key');
+select vault.create_secret('<supabase-project-secret-key>', 'mercova_supabase_secret_key');
 ```
 
 The migration already stores the project URL in Vault as `project_url`. The cron sends the Vault-stored project secret key in the `apikey` header so the Supabase gateway accepts the request, plus the dedicated cron secret header checked by the function itself. If either Vault secret is absent, the cron safely skips the request and writes a warning. If the Edge Function cron secret is missing or different, the request will be rejected with HTTP 401; confirm all values match before relying on automated tracking.
