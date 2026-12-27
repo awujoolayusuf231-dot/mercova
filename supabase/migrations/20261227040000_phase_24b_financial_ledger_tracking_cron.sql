@@ -27,9 +27,8 @@ create index if not exists seller_financial_ledger_order_idx
   on public.seller_financial_ledger_entries(order_id);
 
 alter table public.seller_financial_ledger_entries enable row level security;
-revoke all on public.seller_financial_ledger_entries from anon;
-revoke insert, update, delete, truncate, references, trigger on public.seller_financial_ledger_entries from authenticated;
-grant select on public.seller_financial_ledger_entries to authenticated;
+revoke all on public.seller_financial_ledger_entries from public, anon, authenticated, service_role;
+grant select on public.seller_financial_ledger_entries to authenticated, service_role;
 
 drop policy if exists "Sellers and admins read financial ledger entries" on public.seller_financial_ledger_entries;
 create policy "Sellers and admins read financial ledger entries"
