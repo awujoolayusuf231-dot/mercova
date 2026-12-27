@@ -1151,7 +1151,7 @@ Deno.serve(async (req: Request) => {
             cj_order_status: cjOrderStatus,
             logistic_name: logisticName,
             shipping_cost_usd: Number.isFinite(shippingCost) ? shippingCost : null,
-            shipping_cost_ngn: Number.isFinite(shippingCost) ? Math.round(shippingCost * freightExchangeRate * 100) / 100 : null,
+            shipping_quote_ngn: Number.isFinite(shippingCost) ? Math.round(shippingCost * freightExchangeRate * 100) / 100 : null,
             exchange_rate_snapshot: Number.isFinite(shippingCost) ? freightExchangeRate : null,
             shipping_eta: String(chosenFreight.logisticAging ?? "").slice(0, 40) || null,
             last_error: null,
