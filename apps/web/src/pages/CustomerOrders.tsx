@@ -18,6 +18,7 @@ type OrderItem = {
   variant_snapshot?: { label?: string; options?: Record<string, string> } | null;
 };
 type OrderEvent = { id: string; event_type: string; from_status: string | null; to_status: string | null; note: string | null; created_at: string };
+type CustomerShipment = { from_country_code: string; cj_order_status: string | null; logistic_name: string | null; shipping_eta: string | null; tracking_number: string | null; tracking_provider: string | null; tracking_url: string | null; last_tracking_sync_at: string | null; delivered_at: string | null };
 type MarketplaceOrder = {
   id: string;
   order_number: string;
@@ -51,6 +52,7 @@ type MarketplaceOrder = {
   order_events: OrderEvent[];
   order_payment_evidence: { id: string; storage_path: string; created_at: string }[];
   seller_reviews: { id: string } | null;
+  supplier_shipments: CustomerShipment[];
 };
 
 const statusLabels: Record<string, string> = {
@@ -175,7 +177,18 @@ export default function CustomerOrders() {
       .range(0, 19);
     if (loadError) setError(loadError.message);
     else {
-      const rows = (data ?? []) as unknown as MarketplaceOrder[];
+      const baseRows = (data ?? []) as unknown as MarketplaceOrder[];
+      const { data: shipmentRows, error: shipmentError } = await supabase.rpc('get_customer_order_shipments', {
+        p_order_ids: baseRows.map((order) => order.id),
+      });
+      if (shipmentError) setError('Order details loaded, but CJ tracking could not be retrieved: ' + shipmentError.message);
+      const byOrder = new Map<string, CustomerShipment[]>();
+      for (const shipment of (shipmentRows ?? []) as CustomerShipment[] & { order_id: string }[]) {
+        const rowsForOrder = byOrder.get(shipment.order_id) ?? [];
+        rowsForOrder.push(shipment);
+        byOrder.set(shipment.order_id, rowsForOrder);
+      }
+      const rows = baseRows.map((order) => ({ ...order, supplier_shipments: byOrder.get(order.id) ?? [] }));
       setOrders(rows);
       setTotalOrders(count ?? rows.length);
       setPaymentMethods((current) => {
@@ -198,7 +211,19 @@ export default function CustomerOrders() {
       .eq('buyer_id', userId)
       .order('created_at', { ascending: false }).range(from, from + 19);
     if (queryError) setError(queryError.message);
-    else setOrders((current) => [...current, ...((data ?? []) as unknown as MarketplaceOrder[])]);
+    else {
+      const baseRows = (data ?? []) as unknown as MarketplaceOrder[];
+      const { data: shipmentRows } = await supabase.rpc('get_customer_order_shipments', {
+        p_order_ids: baseRows.map((order) => order.id),
+      });
+      const byOrder = new Map<string, CustomerShipment[]>();
+      for (const shipment of (shipmentRows ?? []) as CustomerShipment[] & { order_id: string }[]) {
+        const rowsForOrder = byOrder.get(shipment.order_id) ?? [];
+        rowsForOrder.push(shipment);
+        byOrder.set(shipment.order_id, rowsForOrder);
+      }
+      setOrders((current) => [...current, ...baseRows.map((order) => ({ ...order, supplier_shipments: byOrder.get(order.id) ?? [] }))]);
+    }
     setLoadingMoreOrders(false);
   }
 
@@ -317,6 +342,7 @@ export default function CustomerOrders() {
                     <div><p className="font-extrabold">Order activity</p><div className="mt-2 space-y-2">{(order.order_events ?? []).map((item) => <div key={item.id} className="border-l-2 border-[#D71920]/30 pl-3"><p className="font-bold">{item.event_type.replace(/_/g,' ')}</p><p className="mt-0.5 text-[10px] text-[#999]">{new Date(item.created_at).toLocaleString()}</p>{item.note && <p className="mt-1 text-[10px] leading-5 text-[#777]">{item.note}</p>}</div>)}</div></div>
                   </div>}
                   {order.tracking_carrier && <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-xs"><p className="font-extrabold text-blue-900">Shipment tracking</p><p className="mt-1 text-blue-800">{order.tracking_carrier} · {order.tracking_number}</p>{order.tracking_url && <a className="mt-2 inline-block font-bold text-blue-900 underline" href={order.tracking_url} target="_blank" rel="noreferrer">Open tracking page ↗</a>}</div>}
+                  {(order.supplier_shipments ?? []).length > 0 && <div className="mt-4 space-y-2">{order.supplier_shipments.map((shipment, index) => <div key={shipment.from_country_code + '-' + index} className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-xs"><p className="font-extrabold text-blue-900">CJ shipment · {shipment.from_country_code}</p><p className="mt-1 text-blue-800">Status: {shipment.cj_order_status || 'Awaiting update'} · {shipment.logistic_name || 'CJ logistics'}{shipment.shipping_eta ? ' · ETA ' + shipment.shipping_eta : ''}</p>{shipment.tracking_number && <p className="mt-2 break-all font-bold text-blue-900">Tracking number: {shipment.tracking_number}</p>}{shipment.tracking_provider && <p className="mt-1 text-blue-800">Carrier: {shipment.tracking_provider}</p>}{shipment.tracking_url && <a className="mt-2 inline-block font-bold text-blue-900 underline" href={shipment.tracking_url} target="_blank" rel="noreferrer">Track package ↗</a>}{shipment.last_tracking_sync_at && <p className="mt-2 text-[10px] text-blue-700">Updated {new Date(shipment.last_tracking_sync_at).toLocaleString()}</p>}</div>)}</div>}
                   {order.payment_status === 'rejected' && <div className="mt-4 rounded-xl border border-red-100 bg-red-50 p-4 text-xs leading-5 text-red-900"><p className="font-extrabold">Seller could not verify this payment</p><p className="mt-1">{order.seller_note || 'Please check your transfer details and contact the seller if you believe the payment was received.'}</p>{(order.order_payment_evidence ?? []).map((evidence) => <button key={evidence.id} type="button" onClick={() => void openPaymentEvidence(evidence.storage_path)} className="mt-2 mr-2 rounded-full border border-red-200 bg-white px-3 py-2 text-[10px] font-bold">View previous receipt ↗</button>)}</div>}
                   {canReport && <form onSubmit={(event) => void reportPayment(event, order)} className="mt-5 rounded-2xl border border-black/[.06] p-4">
                     <p className="text-[10px] font-extrabold tracking-[.15em] text-[#D71920]">PAY THE SELLER DIRECTLY</p><p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-[#555]">{order.payment_instructions_snapshot}</p>
