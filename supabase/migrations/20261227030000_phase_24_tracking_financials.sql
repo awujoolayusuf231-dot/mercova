@@ -162,3 +162,72 @@ $$;
 
 revoke all on function public.get_customer_order_shipments(uuid[]) from public, anon;
 grant execute on function public.get_customer_order_shipments(uuid[]) to authenticated;
+
+-- The service-role-only transition keeps the order update and activity event atomic.
+create or replace function public.sync_cj_order_status(
+  p_order_id uuid,
+  p_owner_id uuid,
+  p_next_status text,
+  p_tracking_carrier text,
+  p_tracking_number text,
+  p_tracking_url text,
+  p_tracking_numbers jsonb default '[]'::jsonb
+)
+returns text
+language plpgsql
+security definer
+set search_path = public, private, pg_temp
+as $
+declare
+  v_order public.orders%rowtype;
+  v_to_status text;
+begin
+  if coalesce(auth.role(), '') <> 'service_role' then
+    raise exception 'Only the Mercova fulfilment service can synchronize CJ order status.' using errcode = '42501';
+  end if;
+  if p_next_status not in ('shipped','delivered') then
+    raise exception 'Unsupported CJ order status transition.' using errcode = '22023';
+  end if;
+
+  select * into v_order
+  from public.orders
+  where id = p_order_id and seller_id = p_owner_id
+  for update;
+  if not found then raise exception 'Mercova order not found.' using errcode = 'P0002'; end if;
+  if v_order.status in ('cancelled','disputed','completed') then return v_order.status; end if;
+
+  v_to_status := v_order.status;
+  if p_next_status = 'shipped' and v_order.status in ('paid','processing') then
+    v_to_status := 'shipped';
+  elsif p_next_status = 'delivered' and v_order.status = 'shipped' then
+    v_to_status := 'delivered';
+  end if;
+
+  update public.orders
+  set tracking_carrier = nullif(left(coalesce(p_tracking_carrier,''),100),''),
+      tracking_number = nullif(left(coalesce(p_tracking_number,''),500),''),
+      tracking_url = case when p_tracking_url ~ '^https?://' then left(p_tracking_url,500) else null end,
+      status = v_to_status,
+      shipped_at = case when v_to_status = 'shipped' and shipped_at is null then now() else shipped_at end,
+      delivered_at = case when v_to_status = 'delivered' and delivered_at is null then now() else delivered_at end
+  where id = p_order_id;
+
+  if v_to_status is distinct from v_order.status then
+    insert into public.order_events(order_id,actor_id,event_type,from_status,to_status,note,metadata)
+    values (
+      p_order_id, p_owner_id,
+      case when v_to_status = 'shipped' then 'cj_shipment_synced' else 'cj_delivery_synced' end,
+      v_order.status, v_to_status,
+      case when v_to_status = 'shipped'
+        then 'Shipment status and tracking were synchronized from CJ Dropshipping.'
+        else 'CJ Dropshipping confirmed delivery.'
+      end,
+      jsonb_build_object('tracking_numbers',coalesce(p_tracking_numbers,'[]'::jsonb))
+    );
+  end if;
+  return v_to_status;
+end;
+$;
+
+revoke all on function public.sync_cj_order_status(uuid,uuid,text,text,text,text,jsonb) from public, anon, authenticated;
+grant execute on function public.sync_cj_order_status(uuid,uuid,text,text,text,text,jsonb) to service_role;
