@@ -61,7 +61,7 @@ export default function MarketplaceProductCard({ product, rating, sellerLabel, s
         <div className="absolute left-2 top-2 flex max-w-[75%] flex-wrap gap-1.5">
           {sale && <span className="rounded-full bg-[#D71920] px-2.5 py-1 text-[8px] font-extrabold tracking-wide text-white">{discount}% OFF</span>}
           {product.source_provider === 'cjdropshipping' && <span className="rounded-full bg-[#172f55]/95 px-2.5 py-1 text-[8px] font-extrabold text-white">GLOBAL</span>}
-          {!sale && product.source_provider !== 'cjdropshipping' && <span className="rounded-full bg-white/95 px-2.5 py-1 text-[8px] font-extrabold tracking-wide text-[#555]">MERCOVA</span>}
+
         </div>
         {onToggleSaved && <button type="button" aria-label={(saved ? 'Remove ' : 'Save ') + product.name + (saved ? ' from saved items' : ' to saved items')} aria-pressed={saved} onClick={() => onToggleSaved(product.id)} className={'absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full shadow-sm backdrop-blur transition ' + (saved ? 'bg-[#D71920] text-white' : 'bg-white/95 text-[#333] hover:bg-[#D71920] hover:text-white')}>
           <svg viewBox="0 0 24 24" fill={saved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true"><path d="M20.8 8.8c0 5.2-8.8 10-8.8 10s-8.8-4.8-8.8-10A4.8 4.8 0 0 1 12 6.5a4.8 4.8 0 0 1 8.8 2.3Z" /></svg>
