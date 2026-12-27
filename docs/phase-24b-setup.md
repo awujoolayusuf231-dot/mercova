@@ -8,7 +8,7 @@ The scheduled endpoint uses a dedicated secret header. It does not use or expose
 
 ### One-time secret configuration
 
-1. Generate a strong random secret (at least 32 random bytes).
+1. Generate a strong random secret (at least 32 random bytes), for example with `openssl rand -hex 32`. Do not commit it or paste it into source code.
 2. In Supabase Dashboard → Edge Functions → Secrets, add:
    - Name: `MERCOVA_CJ_TRACKING_CRON_SECRET`
    - Value: the generated secret.
@@ -18,7 +18,7 @@ The scheduled endpoint uses a dedicated secret header. It does not use or expose
 select vault.create_secret('<same-generated-secret>', 'mercova_cj_tracking_cron_secret');
 ```
 
-The migration already stores the project URL in Vault as `project_url`. If the cron runs before the secret is configured, it safely skips the request and writes a warning; it does not process orders.
+The migration already stores the project URL in Vault as `project_url`. If the Vault secret is absent, the cron safely skips the request and writes a warning. If the Vault value is present but the Edge Function secret is missing or different, the request will be rejected with HTTP 401; confirm both values match before relying on automated tracking.
 
 Deploy `mercova-cj-supplier` with JWT gateway verification disabled because the function performs its own authentication:
 - Normal seller requests still require a valid Supabase user JWT, verified with `admin.auth.getUser(jwt)`.
