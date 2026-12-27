@@ -199,7 +199,7 @@ begin
   v_to_status := v_order.status;
   if p_next_status = 'shipped' and v_order.status in ('paid','processing') then
     v_to_status := 'shipped';
-  elsif p_next_status = 'delivered' and v_order.status = 'shipped' then
+  elsif p_next_status = 'delivered' and v_order.status in ('paid','processing','shipped') then
     v_to_status := 'delivered';
   end if;
 
