@@ -1254,34 +1254,26 @@ Deno.serve(async (req: Request) => {
       const trackingProviders = [...new Set(trackingRows.map((row) => String(row.tracking_provider ?? "").trim()).filter(Boolean))];
       const trackingUrls = [...new Set(trackingRows.map((row) => String(row.tracking_url ?? "").trim()).filter(Boolean))];
 
-      let nextStatus: string | null = null;
-      if (allDelivered && order.status === "shipped") nextStatus = "delivered";
-      else if (anyShipped && ["paid", "processing"].includes(order.status)) nextStatus = "shipped";
-      if (nextStatus) {
-        const patch: Json = {
-          status: nextStatus,
-          tracking_carrier: trackingProviders.length === 1 ? trackingProviders[0] : "CJ Dropshipping",
-          tracking_number: trackingNumbers.join(", ").slice(0, 500) || null,
-          tracking_url: trackingUrls.length === 1 ? trackingUrls[0] : null,
-        };
-        if (nextStatus === "shipped") patch.shipped_at = new Date().toISOString();
-        if (nextStatus === "delivered") patch.delivered_at = new Date().toISOString();
-        const { error: orderUpdateError } = await admin.from("orders").update(patch)
-          .eq("id", orderId).eq("seller_id", ownerId).eq("status", order.status);
-        if (orderUpdateError) throw new Error("Shipment tracking was synchronized, but the Mercova order status could not be updated.");
-        await admin.from("order_events").insert({
-          order_id: orderId, actor_id: ownerId,
-          event_type: nextStatus === "shipped" ? "cj_shipment_synced" : "cj_delivery_synced",
-          from_status: order.status, to_status: nextStatus,
-          note: nextStatus === "shipped" ? "Shipment status and tracking were synchronized from CJ Dropshipping." : "CJ Dropshipping confirmed delivery.",
-          metadata: { tracking_numbers: trackingNumbers, cj_statuses: rows.map((row) => row.cj_order_status) },
+      const requestedStatus = allDelivered ? "delivered" : (anyShipped ? "shipped" : order.status);
+      let finalOrderStatus = order.status;
+      if (["shipped", "delivered"].includes(requestedStatus)) {
+        const { data: appliedStatus, error: statusError } = await admin.rpc("sync_cj_order_status", {
+          p_order_id: orderId,
+          p_owner_id: ownerId,
+          p_next_status: requestedStatus,
+          p_tracking_carrier: trackingProviders.length === 1 ? trackingProviders[0] : "CJ Dropshipping",
+          p_tracking_number: trackingNumbers.join(", ").slice(0, 500),
+          p_tracking_url: trackingUrls.length === 1 ? trackingUrls[0] : null,
+          p_tracking_numbers: trackingNumbers,
         });
+        if (statusError) throw new Error("CJ tracking was synchronized, but Mercova could not update the order safely.");
+        finalOrderStatus = String(appliedStatus ?? order.status);
       }
 
       return response({
-        success: true, orderStatus: nextStatus ?? order.status, shipments: synced,
-        message: nextStatus === "delivered" ? "CJ confirmed delivery for all supplier shipments."
-          : nextStatus === "shipped" ? "CJ shipment and tracking details synchronized."
+        success: true, orderStatus: finalOrderStatus, shipments: synced,
+        message: finalOrderStatus === "delivered" && order.status !== "delivered" ? "CJ confirmed delivery for all supplier shipments."
+          : finalOrderStatus === "shipped" && order.status !== "shipped" ? "CJ shipment and tracking details synchronized."
           : trackingNumbers.length ? "Latest CJ tracking details synchronized."
           : "CJ has not generated a tracking number yet. Check again after the supplier dispatches the order.",
       });
