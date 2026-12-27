@@ -28,6 +28,7 @@ type Product = {
   category_id: string | null; categories: { name: string; slug?: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
   product_variants?: { id: string; is_active: boolean }[];
+  owner_id: string; owner_role: string; source_provider?: string | null;
 };
 
 const slides = [
@@ -84,6 +85,7 @@ export default function App() {
   const [saved, setSaved] = useState<string[]>([]);
   const [cartCount, setCartCount] = useState(() => readCart().reduce((sum, item) => sum + item.quantity, 0));
   const [productRatings, setProductRatings] = useState<Record<string, { average_rating: number; review_count: number }>>({});
+  const [catalogueStores, setCatalogueStores] = useState<Record<string, string>>({});
   const [showSaved, setShowSaved] = useState(false);
   const [catalogueCategories, setCatalogueCategories] = useState<Category[]>([]);
   const [catalogueProducts, setCatalogueProducts] = useState<Product[]>([]);
@@ -140,7 +142,7 @@ export default function App() {
       setCatalogueError('');
       const [categoryResult, productResult, storesResult, ratingsResult] = await Promise.all([
         supabase.from('categories').select('id,name,slug,image_url').eq('is_active', true).order('sort_order', { ascending: true }),
-        supabase.from('products').select('id,name,slug,short_description,external_image_url,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order),product_variants(id,is_active)', { count: 'exact' }).eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).range(0, 23),
+        supabase.from('products').select('id,name,slug,short_description,external_image_url,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,owner_id,owner_role,source_provider,categories(name,slug),product_images(storage_path,alt_text,sort_order),product_variants(id,is_active)', { count: 'exact' }).eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).range(0, 23),
         supabase.from('seller_stores').select('id,store_name,slug,description,logo_url,banner_url').eq('status', 'published').eq('is_featured', true).order('featured_order', { ascending: true }).limit(8),
         supabase.from('product_review_summaries').select('product_id,average_rating,review_count'),
       ]);
@@ -148,8 +150,14 @@ export default function App() {
       if (categoryResult.error || productResult.error) setCatalogueError(categoryResult.error?.message ?? productResult.error?.message ?? 'We could not load the catalogue.');
       else {
         setCatalogueCategories((categoryResult.data ?? []) as Category[]);
-        setCatalogueProducts((productResult.data ?? []) as unknown as Product[]);
+        const productRows = (productResult.data ?? []) as unknown as Product[];
+        setCatalogueProducts(productRows);
         setCatalogueTotal(productResult.count ?? productResult.data?.length ?? 0);
+        const sellerIds = [...new Set(productRows.filter((product) => product.owner_role !== 'platform').map((product) => product.owner_id).filter(Boolean))];
+        if (sellerIds.length) {
+          const { data: sellerStores } = await supabase.from('seller_stores').select('owner_id,store_name').in('owner_id', sellerIds).eq('status', 'published');
+          if (active && sellerStores) setCatalogueStores(Object.fromEntries(sellerStores.map((store) => [store.owner_id, store.store_name])));
+        }
       }
       if (!storesResult.error) setFeaturedStores((storesResult.data ?? []) as FeaturedStore[]);
       if (!ratingsResult.error) {
@@ -191,12 +199,17 @@ export default function App() {
     setCatalogueLoadingMore(true);
     const from = catalogueProducts.length;
     const { data, error } = await supabase.from('products')
-      .select('id,name,slug,short_description,external_image_url,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,categories(name,slug),product_images(storage_path,alt_text,sort_order),product_variants(id,is_active)')
+      .select('id,name,slug,short_description,external_image_url,description,price,compare_at_price,currency,stock_quantity,reserved_quantity,category_id,owner_id,owner_role,source_provider,categories(name,slug),product_images(storage_path,alt_text,sort_order),product_variants(id,is_active)')
       .eq('status', 'published').eq('is_active', true).order('published_at', { ascending: false }).range(from, from + 23);
     if (error) setCatalogueError(error.message);
     else {
       const rows = (data ?? []) as unknown as Product[];
       setCatalogueProducts((current) => [...current, ...rows]);
+      const sellerIds = [...new Set(rows.filter((product) => product.owner_role !== 'platform').map((product) => product.owner_id).filter(Boolean))];
+      if (sellerIds.length) {
+        const { data: sellerStores } = await supabase.from('seller_stores').select('owner_id,store_name').in('owner_id', sellerIds).eq('status', 'published');
+        if (sellerStores) setCatalogueStores((current) => ({ ...current, ...Object.fromEntries(sellerStores.map((store) => [store.owner_id, store.store_name])) }));
+      }
       if (rows.length) {
         const { data: ratings } = await supabase.from('product_review_summaries').select('product_id,average_rating,review_count').in('product_id', rows.map((item) => item.id));
         if (ratings) setProductRatings((current) => ({ ...current, ...Object.fromEntries(ratings.map((row) => [row.product_id, { average_rating: Number(row.average_rating), review_count: Number(row.review_count) }])) }));
@@ -275,7 +288,7 @@ export default function App() {
           <div className="mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-10">
             <div className="flex items-end justify-between gap-4"><div><p className="text-[9px] font-extrabold tracking-[.22em] text-[#D71920]">{showSaved ? 'YOUR PERSONAL EDIT' : 'THE MERCOVA SELECTION'}</p><h2 className="mt-2 text-[clamp(1.8rem,5vw,3.3rem)] font-semibold leading-none tracking-[-.065em]">{showSaved ? 'Your saved finds' : 'Worth a closer look'}<span className="text-[#D71920]">.</span></h2><p className="mt-2 text-xs text-[#888] sm:text-sm">{showSaved ? 'The products you have saved for later.' : 'Discover live listings from Mercova sellers.'}</p></div><div className="hidden gap-2 sm:flex"><button type="button" onClick={() => scrollProducts('left')} aria-label="Scroll products left" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 bg-white transition hover:border-[#D71920] hover:text-[#D71920]"><Icon name="left" /></button><button type="button" onClick={() => scrollProducts('right')} aria-label="Scroll products right" className="grid h-10 w-10 place-items-center rounded-full border border-black/10 bg-white transition hover:border-[#D71920] hover:text-[#D71920]"><Icon name="right" /></button></div></div>
             <div className="product-rail mt-6 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-4 sm:mt-9 sm:grid sm:grid-cols-3 sm:gap-5 sm:overflow-visible sm:pb-0 xl:grid-cols-5" ref={productRail}>
-              {visibleProducts.map((product) => <MarketplaceProductCard key={product.id} product={product} rating={productRatings[product.id] ?? null} saved={saved.includes(product.id)} onToggleSaved={toggleSaved} onAddToBag={addProductToCart} className="product-card w-[72vw] max-w-[290px] shrink-0 snap-start sm:w-auto sm:max-w-none" />)}
+              {visibleProducts.map((product) => <MarketplaceProductCard key={product.id} product={product} rating={productRatings[product.id] ?? null} sellerLabel={product.owner_role === 'platform' ? 'Sold by Mercova' : catalogueStores[product.owner_id] || (product.owner_role === 'supplier' ? 'Verified supplier' : 'Independent seller')} saved={saved.includes(product.id)} onToggleSaved={toggleSaved} onAddToBag={addProductToCart} className="product-card w-[72vw] max-w-[290px] shrink-0 snap-start sm:w-auto sm:max-w-none" />)}
               {!catalogueLoading && visibleProducts.length === 0 && <div className="w-full rounded-2xl border border-dashed border-black/15 bg-white px-5 py-12 text-center sm:col-span-3 xl:col-span-5"><p className="text-sm font-bold">{showSaved ? 'Nothing saved yet.' : search || selectedCategory !== 'All' ? 'No matching products found.' : 'The catalogue is getting ready.'}</p><p className="mt-2 text-xs text-[#888]">{showSaved ? 'Tap the heart on an item to keep it here.' : search || selectedCategory !== 'All' ? 'Try another search or choose a different category.' : 'New products will appear as Mercova sellers publish their listings.'}</p><button type="button" onClick={() => { setShowSaved(false); setSearch(''); setSelectedCategory('All'); }} className="mt-4 rounded-full bg-[#D71920] px-5 py-2.5 text-xs font-bold text-white">Show all products</button></div>}
               {catalogueLoading && <div className="w-full rounded-2xl bg-white px-5 py-12 text-center text-xs text-[#888] sm:col-span-3 xl:col-span-5">Loading published products…</div>}
               {catalogueError && <div role="alert" className="w-full rounded-2xl bg-red-50 px-5 py-5 text-center text-xs text-red-700 sm:col-span-3 xl:col-span-5">{catalogueError}</div>}
