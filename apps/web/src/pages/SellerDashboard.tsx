@@ -14,6 +14,7 @@ type RoleApplication = { id: string; requested_role: SellerRole; business_name: 
 type SellerSubscription = { status: string; current_period_end: string | null; plan: { name: string; slug: string; max_products: number | null } | null };
 type ManualVariant = { variant_label: string; option_values: Record<string, string>; price: null; stock_quantity: null; image_url: null; is_active: true; sort_order: number };
 type SellerFinanceSummary = { paid_orders: number; gross_sales_ngn: number; buyer_shipping_collected_ngn: number; known_supplier_product_cost_ngn: number; supplier_shipping_quote_ngn: number; costed_item_lines: number; uncosted_item_lines: number };
+type SellerLedgerEntry = { id: string; order_number: string; entry_type: 'product_sale_confirmed' | 'shipping_collected_confirmed'; amount: number; currency: string; source: string; created_at: string };
 
 
 
@@ -28,6 +29,7 @@ export default function SellerDashboard() {
   const [subscription, setSubscription] = useState<SellerSubscription | null>(null);
   const [storefrontSlug, setStorefrontSlug] = useState<string | null>(null);
   const [finance, setFinance] = useState<SellerFinanceSummary | null>(null);
+  const [ledgerEntries, setLedgerEntries] = useState<SellerLedgerEntry[]>([]);
   const [authOpen, setAuthOpen] = useState(false);
   const [section, setSection] = useState<'overview' | 'products' | 'add' | 'store' | 'plans' | 'payment' | 'supplier'>('overview');
   const [applicationRole, setApplicationRole] = useState<SellerRole>('vendor');
@@ -81,12 +83,13 @@ export default function SellerDashboard() {
     const user = authData.user;
     setUserId(user.id);
     setEmail(user.email ?? '');
-    const [roleResult, applicationResult, subscriptionResult, storefrontResult, financeResult] = await Promise.all([
+    const [roleResult, applicationResult, subscriptionResult, storefrontResult, financeResult, ledgerResult] = await Promise.all([
       supabase.from('user_roles').select('role').eq('user_id', user.id).eq('status', 'active').in('role', ['vendor', 'supplier']),
       supabase.from('role_applications').select('id,requested_role,business_name,status,created_at,admin_note').eq('user_id', user.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('seller_subscriptions').select('status,current_period_end,plan:subscription_plans(name,slug,max_products)').eq('owner_id', user.id).maybeSingle(),
       supabase.from('seller_stores').select('slug,status').eq('owner_id', user.id).maybeSingle(),
       supabase.from('seller_financial_summary').select('*').maybeSingle(),
+      supabase.from('seller_financial_ledger_entries').select('id,order_number,entry_type,amount,currency,source,created_at').order('created_at', { ascending: false }).limit(8),
     ]);
     if (roleResult.error) {
       setAppError(roleResult.error.message);
@@ -99,7 +102,9 @@ export default function SellerDashboard() {
     setSubscription((subscriptionResult.data ?? null) as unknown as SellerSubscription | null);
     setStorefrontSlug(storefrontResult.data?.status === 'published' && storefrontResult.data.slug ? storefrontResult.data.slug : null);
     setFinance((financeResult.data ?? null) as SellerFinanceSummary | null);
+    setLedgerEntries((ledgerResult.data ?? []) as SellerLedgerEntry[]);
     if (financeResult.error) setProductError(financeResult.error.message);
+    if (ledgerResult.error) setProductError(ledgerResult.error.message);
     if (storefrontResult.error) setProductError(storefrontResult.error.message);
     if (subscriptionResult.error) setProductError(subscriptionResult.error.message);
 
@@ -345,6 +350,11 @@ export default function SellerDashboard() {
             {[{label:'Paid orders',value:Number(finance?.paid_orders ?? 0).toLocaleString('en-NG')},{label:'Product sales',value:'₦'+Number(finance?.gross_sales_ngn ?? 0).toLocaleString('en-NG',{maximumFractionDigits:2})},{label:'Shipping collected',value:'₦'+Number(finance?.buyer_shipping_collected_ngn ?? 0).toLocaleString('en-NG',{maximumFractionDigits:2})},{label:'Known product cost + freight quote',value:'₦'+(Number(finance?.known_supplier_product_cost_ngn ?? 0)+Number(finance?.supplier_shipping_quote_ngn ?? 0)).toLocaleString('en-NG',{maximumFractionDigits:2})}].map((item)=><article key={item.label} className="rounded-xl bg-[#f8f8f8] p-4"><p className="text-[10px] font-semibold text-[#888]">{item.label}</p><p className="mt-2 text-xl font-black">{item.value}</p></article>)}
           </div>
           <p className="mt-4 text-[10px] leading-5 text-[#888]">Supplier product costs are snapshots from orders placed after this phase is enabled. Manual products and older orders may not have supplier-cost data. Freight quotes are recorded when CJ orders are created; they are not proof of the final amount paid to CJ. This is an operating summary, not a payout balance: refunds, taxes, platform charges and external CJ payments are not automatically deducted.</p>
+        </section>
+        <section className="mt-7 overflow-hidden rounded-2xl border border-black/[.05] bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[.06] p-5 sm:p-6"><div><p className="text-[10px] font-extrabold tracking-[.18em] text-[#D71920]">FINANCIAL ACTIVITY</p><h2 className="mt-2 text-xl font-black">Confirmed order ledger</h2><p className="mt-1 text-xs text-[#888]">Immutable entries created when you or Mercova confirms a buyer's payment.</p></div><span className="rounded-full bg-[#f7f7f7] px-3 py-2 text-[9px] font-bold text-[#777]">Latest 8 entries</span></div>
+          {ledgerEntries.length ? <div className="divide-y divide-black/[.05]">{ledgerEntries.map((entry) => <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6"><div className="min-w-0"><p className="text-xs font-extrabold">{entry.entry_type === 'product_sale_confirmed' ? 'Product sale confirmed' : 'Shipping collected confirmed'}</p><p className="mt-1 text-[10px] text-[#888]">Order {entry.order_number} · {new Date(entry.created_at).toLocaleString()}</p><p className="mt-1 text-[9px] text-[#aaa]">{entry.source === 'admin_payment_confirmation' ? 'Mercova admin confirmed' : 'Seller confirmed'} · Manual payment verification</p></div><p className="shrink-0 text-sm font-black">{entry.currency.trim()} {Number(entry.amount).toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:2})}</p></div>)}</div> : <div className="p-8 text-center"><p className="text-sm font-bold">No confirmed payment entries yet.</p><p className="mt-2 text-xs leading-5 text-[#888]">Once a buyer reports payment and you confirm receipt, the sale and shipping entries will appear here.</p></div>}
+          <p className="border-t border-black/[.06] px-5 py-3 text-[10px] leading-5 text-[#888] sm:px-6">These are seller/admin-confirmed payment records, not independent bank or Paystack settlement confirmations. Refund reversals, fees, commissions and payouts are not included yet.</p>
         </section>
         <div className="mt-7 grid gap-4 xl:grid-cols-2"><button type="button" onClick={() => setSection('add')} className="rounded-2xl bg-[#181818] p-6 text-left text-white transition hover:-translate-y-1"><span className="text-xs font-bold text-[#ff9296]">GROW YOUR STORE</span><h2 className="mt-3 text-2xl font-bold">Add a new product</h2><p className="mt-2 text-sm text-white/60">Upload photos, set your price and send your listing for review.</p></button><button type="button" onClick={() => setSection('products')} className="rounded-2xl bg-white p-6 text-left shadow-sm transition hover:-translate-y-1"><span className="text-xs font-bold text-[#D71920]">YOUR CATALOGUE</span><h2 className="mt-3 text-2xl font-bold">Manage product listings</h2><p className="mt-2 text-sm text-[#777]">Check publication status and stock details for your products.</p></button></div></>}
 
