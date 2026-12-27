@@ -177,7 +177,7 @@ returns text
 language plpgsql
 security definer
 set search_path = public, private, pg_temp
-as $
+as $phase24$
 declare
   v_order public.orders%rowtype;
   v_to_status text;
@@ -227,7 +227,7 @@ begin
   end if;
   return v_to_status;
 end;
-$;
+$phase24$;
 
 revoke all on function public.sync_cj_order_status(uuid,uuid,text,text,text,text,jsonb) from public, anon, authenticated;
 grant execute on function public.sync_cj_order_status(uuid,uuid,text,text,text,text,jsonb) to service_role;
