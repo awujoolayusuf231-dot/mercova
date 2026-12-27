@@ -49,16 +49,6 @@ const categoryArtwork: Record<string, string> = {
   'baby-kids': 'https://images.unsplash.com/photo-1519689680058-324335c77eba?auto=format&fit=crop&w=700&q=85',
 };
 const fallbackArtwork = 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=800&q=85';
-function formatProductPrice(amount: number, currency: string) {
-  try { return new Intl.NumberFormat('en-NG', { style: 'currency', currency: currency || 'NGN', maximumFractionDigits: 0 }).format(amount); }
-  catch { return amount.toLocaleString('en-NG') + ' ' + (currency || 'NGN'); }
-}
-
-function productImage(product: Product) {
-  const firstImage = [...(product.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order)[0];
-  return firstImage ? supabase.storage.from('product-images').getPublicUrl(firstImage.storage_path).data.publicUrl : product.external_image_url || fallbackArtwork;
-}
-
 function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: string }) {
   const common = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   const paths: Record<IconName, ReactNode> = {
