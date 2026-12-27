@@ -151,7 +151,7 @@ export default function SellerOrders() {
     setLoadingMoreOrders(true);
     const from = orders.length;
     const { data, error: queryError } = await supabase.from('orders')
-      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_eta,last_error,attempt_count,submitted_at)')
+      .select('*,order_items(*,products(vendor_product_sources(provider),product_variants(id,external_variant_id,sku,variant_label,option_values,is_active))),order_events(id,event_type,note,created_at),supplier_order_fulfillments(id,provider,status,from_country_code,cj_order_number,cj_order_status,logistic_name,shipping_cost_usd,shipping_cost_ngn,shipping_eta,tracking_number,tracking_provider,tracking_url,last_tracking_sync_at,delivered_at,last_error,attempt_count,submitted_at)')
       .eq('seller_id', orderOwnerId)
       .order('created_at', { ascending: false }).range(from, from + 19);
     if (queryError) setError('More orders could not be loaded: ' + queryError.message);
