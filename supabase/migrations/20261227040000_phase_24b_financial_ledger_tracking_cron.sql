@@ -1,6 +1,9 @@
 -- Phase 24B: append-only seller financial ledger and scheduled CJ tracking polling.
 -- Payment confirmation is seller/admin verified in Mercova; it is not proof of a Paystack settlement.
 
+create schema if not exists extensions;
+create extension if not exists pg_net with schema extensions;
+
 create table if not exists public.seller_financial_ledger_entries (
   id uuid primary key default gen_random_uuid(),
   order_id uuid not null references public.orders(id) on delete restrict,
