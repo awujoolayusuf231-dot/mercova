@@ -15,17 +15,7 @@ type Product = {
 };
 type Store = { owner_id: string; store_name: string; slug: string };
 const PAGE_SIZE = 24;
-const fallbackImage = 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=900&q=85';
 const categoryFallback = 'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=900&q=85';
-
-function formatPrice(amount: number, currency: string) {
-  try { return new Intl.NumberFormat('en-NG', { style: 'currency', currency: currency || 'NGN', maximumFractionDigits: 0 }).format(amount); }
-  catch { return amount.toLocaleString('en-NG') + ' ' + (currency || 'NGN'); }
-}
-function imageFor(product: Product) {
-  const image = [...(product.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order)[0];
-  return image ? supabase.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl : product.external_image_url || fallbackImage;
-}
 
 export default function MarketplaceBrowsePage({ mode }: { mode: 'shop' | 'explore' | 'category' }) {
   const pathSlug = decodeURIComponent(window.location.pathname.split('/').filter(Boolean).at(-1) ?? '');
