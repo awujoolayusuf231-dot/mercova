@@ -107,8 +107,8 @@ create or replace function private.invoke_cj_tracking_cron()
 returns void
 language plpgsql
 security definer
-set search_path = public, private, vault, net, pg_temp
-as $$
+set search_path = ''
+as $
 declare
   v_project_url text;
   v_cron_secret text;
@@ -130,7 +130,7 @@ begin
       'x-mercova-cron-secret', v_cron_secret
     ),
     body := jsonb_build_object('action', 'sync_tracking_batch'),
-    timeout_milliseconds := 60000
+    timeout_milliseconds := 120000
   );
 end;
 $$;
