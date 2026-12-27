@@ -2,7 +2,7 @@
 
 ## Scheduled CJ shipment tracking
 
-The migration creates a 30-minute Supabase Cron job named `mercova-cj-tracking-sync`. It invokes the CJ supplier Edge Function in batch mode and refreshes up to 20 eligible orders per run. Delivered orders are excluded. Each seller's existing encrypted CJ connection is used; the job does not submit new supplier orders or pay CJ.
+The migration creates a 30-minute Supabase Cron job named `mercova-cj-tracking-sync`. It invokes the CJ supplier Edge Function in batch mode and refreshes up to 10 eligible orders per run. Delivered orders are excluded. Each seller's existing encrypted CJ connection is used; the job does not submit new supplier orders or pay CJ.
 
 The scheduled endpoint uses a dedicated secret header. It does not use or expose a publishable key, service-role key, or seller session token.
 
