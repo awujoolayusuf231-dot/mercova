@@ -412,7 +412,7 @@ async function syncCJTrackingBatch(admin: AdminClient): Promise<Json> {
     .eq("status", "submitted")
     .or("cj_order_status.is.null,cj_order_status.neq.DELIVERED")
     .order("last_tracking_sync_at", { ascending: true, nullsFirst: true })
-    .limit(60);
+    .limit(30);
   if (error) throw new Error("Could not load pending CJ shipments for scheduled tracking.");
   const uniqueOrderMap = new Map<string, { orderId: string; ownerId: string }>();
   for (const row of pending ?? []) {
@@ -421,7 +421,7 @@ async function syncCJTrackingBatch(admin: AdminClient): Promise<Json> {
     const ownerId = String(row.owner_id);
     uniqueOrderMap.set(orderId + ":" + ownerId, { orderId, ownerId });
   }
-  const uniqueOrders = [...uniqueOrderMap.values()].slice(0, 20);
+  const uniqueOrders = [...uniqueOrderMap.values()].slice(0, 10);
 
   const results: Json[] = [];
   for (const item of uniqueOrders) {
