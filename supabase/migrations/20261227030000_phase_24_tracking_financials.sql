@@ -49,7 +49,7 @@ before insert on public.order_items
 for each row execute function private.snapshot_order_item_supplier_cost();
 
 alter table public.supplier_order_fulfillments
-  add column if not exists shipping_cost_ngn numeric(14,2),
+  add column if not exists shipping_quote_ngn numeric(14,2),
   add column if not exists exchange_rate_snapshot numeric(14,6),
   add column if not exists tracking_number text,
   add column if not exists tracking_provider text,
@@ -59,7 +59,7 @@ alter table public.supplier_order_fulfillments
 
 alter table public.supplier_order_fulfillments
   add constraint supplier_fulfillment_shipping_ngn_nonnegative
-  check (shipping_cost_ngn is null or shipping_cost_ngn >= 0);
+  check (shipping_quote_ngn is null or shipping_quote_ngn >= 0);
 
 alter table public.supplier_order_fulfillments
   add constraint supplier_fulfillment_exchange_rate_positive
@@ -99,7 +99,7 @@ item_costs as (
   group by oi.order_id
 ),
 freight_costs as (
-  select f.order_id, sum(coalesce(f.shipping_cost_ngn, 0))::numeric(14,2) as supplier_shipping_cost_ngn
+  select f.order_id, sum(coalesce(f.shipping_quote_ngn, 0))::numeric(14,2) as supplier_shipping_quote_ngn
   from public.supplier_order_fulfillments f
   join paid_orders po on po.id = f.order_id
   group by f.order_id
@@ -111,7 +111,7 @@ select
   coalesce(sum(po.subtotal), 0)::numeric(14,2) as gross_sales_ngn,
   coalesce(sum(po.shipping_total), 0)::numeric(14,2) as buyer_shipping_collected_ngn,
   coalesce(sum(ic.known_supplier_product_cost_ngn), 0)::numeric(14,2) as known_supplier_product_cost_ngn,
-  coalesce(sum(fc.supplier_shipping_cost_ngn), 0)::numeric(14,2) as supplier_shipping_cost_ngn,
+  coalesce(sum(fc.supplier_shipping_quote_ngn), 0)::numeric(14,2) as supplier_shipping_quote_ngn,
   coalesce(sum(ic.costed_lines), 0)::integer as costed_item_lines,
   coalesce(sum(ic.uncosted_lines), 0)::integer as uncosted_item_lines,
   max(po.created_at) as last_paid_order_at
