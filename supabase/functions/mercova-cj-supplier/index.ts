@@ -414,10 +414,14 @@ async function syncCJTrackingBatch(admin: AdminClient): Promise<Json> {
     .order("last_tracking_sync_at", { ascending: true, nullsFirst: true })
     .limit(60);
   if (error) throw new Error("Could not load pending CJ shipments for scheduled tracking.");
-  const uniqueOrders = [...new Map((pending ?? [])
-    .filter((row) => String(row.cj_order_status ?? "").toUpperCase() !== "DELIVERED")
-    .map((row) => [String(row.order_id) + ":" + String(row.owner_id), { orderId: String(row.order_id), ownerId: String(row.owner_id) }])).values()]
-    .slice(0, 20);
+  const uniqueOrderMap = new Map<string, { orderId: string; ownerId: string }>();
+  for (const row of pending ?? []) {
+    if (String(row.cj_order_status ?? "").toUpperCase() === "DELIVERED") continue;
+    const orderId = String(row.order_id);
+    const ownerId = String(row.owner_id);
+    uniqueOrderMap.set(orderId + ":" + ownerId, { orderId, ownerId });
+  }
+  const uniqueOrders = [...uniqueOrderMap.values()].slice(0, 20);
 
   const results: Json[] = [];
   for (const item of uniqueOrders) {
