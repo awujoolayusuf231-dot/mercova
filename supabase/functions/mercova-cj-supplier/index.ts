@@ -311,6 +311,131 @@ async function currentFreightExchangeRate(admin: AdminClient): Promise<number> {
   return rate;
 }
 
+async function syncCJTrackingForOrder(admin: AdminClient, ownerId: string, orderId: string): Promise<{ body: Json; status: number }> {
+  const { data: order, error: orderError } = await admin.from("orders")
+    .select("id,order_number,seller_id,status,payment_status")
+    .eq("id", orderId).eq("seller_id", ownerId).maybeSingle();
+  if (orderError) throw new Error("Could not load the Mercova order for tracking synchronization.");
+  if (!order) return { body: { error: "Order does not belong to this seller." }, status: 404 };
+  if (order.payment_status !== "confirmed" || ["cancelled", "disputed", "completed"].includes(order.status)) {
+    return { body: { error: "Tracking can only be synchronized for a confirmed, active order." }, status: 409 };
+  }
+
+  const { data: fulfillments, error: fulfillmentError } = await admin.from("supplier_order_fulfillments")
+    .select("id,from_country_code,cj_order_id,cj_order_number,cj_order_status,logistic_name,tracking_number,tracking_provider,tracking_url,delivered_at")
+    .eq("order_id", orderId).eq("owner_id", ownerId).eq("provider", "cjdropshipping").eq("status", "submitted");
+  if (fulfillmentError) throw new Error("Could not load the submitted CJ orders for tracking.");
+  if (!fulfillments?.length) return { body: { error: "No submitted CJ supplier orders were found for this Mercova order." }, status: 404 };
+
+  const connection = await getConnection(admin, ownerId);
+  const token = await accessToken(admin, connection);
+  const synced: Json[] = [];
+  for (const fulfillment of fulfillments) {
+    if (!fulfillment.cj_order_id) {
+      synced.push({ fulfillmentId: fulfillment.id, status: "pending", message: "CJ has not returned an order ID yet." });
+      continue;
+    }
+    const payload = await cjRequest(
+      "/shopping/order/getOrderDetail?orderId=" + encodeURIComponent(String(fulfillment.cj_order_id)),
+      token,
+    );
+    const detail = asRecord(payload.data);
+    const cjStatus = String(detail.orderStatus ?? fulfillment.cj_order_status ?? "UNKNOWN").toUpperCase().slice(0, 40);
+    const trackingNumber = typeof detail.trackNumber === "string" ? detail.trackNumber.trim().slice(0, 200) : "";
+    const trackingProvider = typeof detail.trackingProvider === "string" ? detail.trackingProvider.trim().slice(0, 100) : "";
+    const trackingUrl = typeof detail.trackingUrl === "string" && /^https?:\/\//i.test(detail.trackingUrl)
+      ? detail.trackingUrl.slice(0, 500) : null;
+    const delivered = cjStatus === "DELIVERED";
+    const updatePatch = {
+      cj_order_status: cjStatus,
+      logistic_name: String(detail.logisticName ?? fulfillment.logistic_name ?? "").slice(0, 100) || null,
+      tracking_number: trackingNumber || fulfillment.tracking_number,
+      tracking_provider: trackingProvider || fulfillment.tracking_provider,
+      tracking_url: trackingUrl || fulfillment.tracking_url,
+      last_tracking_sync_at: new Date().toISOString(),
+      delivered_at: delivered ? (fulfillment.delivered_at || new Date().toISOString()) : fulfillment.delivered_at,
+    };
+    const { error: updateError } = await admin.from("supplier_order_fulfillments")
+      .update(updatePatch).eq("id", fulfillment.id).eq("owner_id", ownerId);
+    if (updateError) throw new Error("CJ tracking was read, but Mercova could not save the shipment update.");
+    synced.push({
+      fulfillmentId: fulfillment.id, fromCountryCode: fulfillment.from_country_code,
+      cjOrderNumber: fulfillment.cj_order_number, cjOrderStatus: cjStatus,
+      trackingNumber: trackingNumber || fulfillment.tracking_number,
+      trackingProvider: trackingProvider || fulfillment.tracking_provider,
+      trackingUrl: trackingUrl || fulfillment.tracking_url,
+    });
+  }
+
+  const refreshed = await admin.from("supplier_order_fulfillments")
+    .select("cj_order_status,tracking_number,tracking_provider,tracking_url,delivered_at")
+    .eq("order_id", orderId).eq("owner_id", ownerId).eq("provider", "cjdropshipping").eq("status", "submitted");
+  if (refreshed.error) throw new Error("Tracking was synchronized, but the final shipment state could not be checked.");
+  const rows = refreshed.data ?? [];
+  const allDelivered = rows.length > 0 && rows.every((row) => String(row.cj_order_status ?? "").toUpperCase() === "DELIVERED");
+  const anyShipped = rows.some((row) => ["SHIPPED", "DELIVERED"].includes(String(row.cj_order_status ?? "").toUpperCase()));
+  const trackingRows = rows.filter((row) => typeof row.tracking_number === "string" && row.tracking_number.trim());
+  const trackingNumbers = [...new Set(trackingRows.map((row) => String(row.tracking_number).trim()))];
+  const trackingProviders = [...new Set(trackingRows.map((row) => String(row.tracking_provider ?? "").trim()).filter(Boolean))];
+  const trackingUrls = [...new Set(trackingRows.map((row) => String(row.tracking_url ?? "").trim()).filter(Boolean))];
+
+  const requestedStatus = allDelivered ? "delivered" : (anyShipped ? "shipped" : order.status);
+  let finalOrderStatus = order.status;
+  if (["shipped", "delivered"].includes(requestedStatus)) {
+    const { data: appliedStatus, error: statusError } = await admin.rpc("sync_cj_order_status", {
+      p_order_id: orderId, p_owner_id: ownerId, p_next_status: requestedStatus,
+      p_tracking_carrier: trackingProviders.length === 1 ? trackingProviders[0] : "CJ Dropshipping",
+      p_tracking_number: trackingNumbers.join(", ").slice(0, 500),
+      p_tracking_url: trackingUrls.length === 1 ? trackingUrls[0] : null,
+      p_tracking_numbers: trackingNumbers,
+    });
+    if (statusError) throw new Error("CJ tracking was synchronized, but Mercova could not update the order safely.");
+    finalOrderStatus = String(appliedStatus ?? order.status);
+  }
+
+  return {
+    status: 200,
+    body: {
+      success: true, orderStatus: finalOrderStatus, shipments: synced,
+      message: finalOrderStatus === "delivered" && order.status !== "delivered" ? "CJ confirmed delivery for all supplier shipments."
+        : finalOrderStatus === "shipped" && order.status !== "shipped" ? "CJ shipment and tracking details synchronized."
+        : trackingNumbers.length ? "Latest CJ tracking details synchronized."
+        : "CJ has not generated a tracking number yet. Check again after the supplier dispatches the order.",
+    },
+  };
+}
+
+async function syncCJTrackingBatch(admin: AdminClient): Promise<Json> {
+  const { data: pending, error } = await admin.from("supplier_order_fulfillments")
+    .select("order_id,owner_id,cj_order_status,last_tracking_sync_at")
+    .eq("provider", "cjdropshipping")
+    .eq("status", "submitted")
+    .or("cj_order_status.is.null,cj_order_status.neq.DELIVERED")
+    .order("last_tracking_sync_at", { ascending: true, nullsFirst: true })
+    .limit(60);
+  if (error) throw new Error("Could not load pending CJ shipments for scheduled tracking.");
+  const uniqueOrders = [...new Map((pending ?? [])
+    .filter((row) => String(row.cj_order_status ?? "").toUpperCase() !== "DELIVERED")
+    .map((row) => [String(row.order_id) + ":" + String(row.owner_id), { orderId: String(row.order_id), ownerId: String(row.owner_id) }])).values()]
+    .slice(0, 20);
+
+  const results: Json[] = [];
+  for (const item of uniqueOrders) {
+    try {
+      const result = await syncCJTrackingForOrder(admin, item.ownerId, item.orderId);
+      results.push({ orderId: item.orderId, status: result.status, ...result.body });
+    } catch (caught) {
+      results.push({ orderId: item.orderId, status: "failed", error: caught instanceof Error ? caught.message : "CJ tracking synchronization failed." });
+    }
+  }
+  return {
+    success: true, processed: results.length,
+    synchronized: results.filter((item) => item.status === 200).length,
+    failed: results.filter((item) => item.status === "failed" || Number(item.status) >= 400).length,
+    results,
+  };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return response({ error: "Method not allowed." }, 405);
@@ -321,15 +446,22 @@ Deno.serve(async (req: Request) => {
     if (!supabaseUrl || !serviceKey) throw new Error("Supplier integration service is not configured.");
     const authorization = req.headers.get("Authorization") ?? "";
     const jwt = authorization.replace(/^Bearer\s+/i, "");
-    if (!jwt || jwt === authorization) return response({ error: "Please sign in again." }, 401);
-
-    const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-    const { data: authData, error: authError } = await admin.auth.getUser(jwt);
-    if (authError || !authData.user) return response({ error: "Your session is invalid or has expired. Please sign in again." }, 401);
-    const ownerId = authData.user.id;
     const input = asRecord(await req.json());
     const action = typeof input.action === "string" ? input.action : "";
-    if (action !== "create_checkout_orders") await requireSeller(admin, ownerId, ["connect", "search", "import", "exchange_rate"].includes(action));
+    const expectedCronSecret = Deno.env.get("MERCOVA_CJ_TRACKING_CRON_SECRET") ?? "";
+    const suppliedCronSecret = req.headers.get("x-mercova-cron-secret") ?? "";
+    const isCronRequest = Boolean(expectedCronSecret && suppliedCronSecret && suppliedCronSecret === expectedCronSecret);
+    if (!isCronRequest && (!jwt || jwt === authorization)) return response({ error: "Please sign in again." }, 401);
+    if (isCronRequest && action !== "sync_tracking_batch") return response({ error: "This scheduled credential cannot perform that action." }, 403);
+
+    const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    let ownerId = "";
+    if (!isCronRequest) {
+      const { data: authData, error: authError } = await admin.auth.getUser(jwt);
+      if (authError || !authData.user) return response({ error: "Your session is invalid or has expired. Please sign in again." }, 401);
+      ownerId = authData.user.id;
+      if (action !== "create_checkout_orders") await requireSeller(admin, ownerId, ["connect", "search", "import", "exchange_rate"].includes(action));
+    }
 
 
     if (action === "create_checkout_orders") {
@@ -1186,97 +1318,13 @@ Deno.serve(async (req: Request) => {
     if (action === "sync_tracking") {
       const orderId = typeof input.orderId === "string" ? input.orderId.trim() : "";
       if (!orderId) return response({ error: "A Mercova order ID is required." }, 400);
+      const result = await syncCJTrackingForOrder(admin, ownerId, orderId);
+      return response(result.body, result.status);
+    }
 
-      const { data: order, error: orderError } = await admin.from("orders")
-        .select("id,order_number,seller_id,status,payment_status")
-        .eq("id", orderId).maybeSingle();
-      if (orderError) throw new Error("Could not load the Mercova order for tracking synchronization.");
-      if (!order || order.seller_id !== ownerId) return response({ error: "This order does not belong to your seller account." }, 404);
-      if (order.payment_status !== "confirmed" || ["cancelled", "disputed"].includes(order.status)) {
-        return response({ error: "Tracking can only be synchronized for a confirmed, active order." }, 409);
-      }
-
-      const { data: fulfillments, error: fulfillmentError } = await admin.from("supplier_order_fulfillments")
-        .select("id,from_country_code,cj_order_id,cj_order_number,cj_order_status,logistic_name,tracking_number,tracking_provider,tracking_url,delivered_at")
-        .eq("order_id", orderId).eq("owner_id", ownerId).eq("provider", "cjdropshipping").eq("status", "submitted");
-      if (fulfillmentError) throw new Error("Could not load the submitted CJ orders for tracking.");
-      if (!fulfillments?.length) return response({ error: "No submitted CJ supplier orders were found for this Mercova order." }, 404);
-
-      const connection = await getConnection(admin, ownerId);
-      const token = await accessToken(admin, connection);
-      const synced: Json[] = [];
-      for (const fulfillment of fulfillments) {
-        if (!fulfillment.cj_order_id) {
-          synced.push({ fulfillmentId: fulfillment.id, status: "pending", message: "CJ has not returned an order ID yet." });
-          continue;
-        }
-        const payload = await cjRequest(
-          "/shopping/order/getOrderDetail?orderId=" + encodeURIComponent(String(fulfillment.cj_order_id)),
-          token,
-        );
-        const detail = asRecord(payload.data);
-        const cjStatus = String(detail.orderStatus ?? fulfillment.cj_order_status ?? "UNKNOWN").toUpperCase().slice(0, 40);
-        const trackingNumber = typeof detail.trackNumber === "string" ? detail.trackNumber.trim().slice(0, 200) : "";
-        const trackingProvider = typeof detail.trackingProvider === "string" ? detail.trackingProvider.trim().slice(0, 100) : "";
-        const trackingUrl = typeof detail.trackingUrl === "string" && /^https?:\/\//i.test(detail.trackingUrl)
-          ? detail.trackingUrl.slice(0, 500) : null;
-        const delivered = cjStatus === "DELIVERED";
-        const updatePatch = {
-          cj_order_status: cjStatus,
-          logistic_name: String(detail.logisticName ?? fulfillment.logistic_name ?? "").slice(0, 100) || null,
-          tracking_number: trackingNumber || fulfillment.tracking_number,
-          tracking_provider: trackingProvider || fulfillment.tracking_provider,
-          tracking_url: trackingUrl || fulfillment.tracking_url,
-          last_tracking_sync_at: new Date().toISOString(),
-          delivered_at: delivered ? (fulfillment.delivered_at || new Date().toISOString()) : fulfillment.delivered_at,
-        };
-        const { error: updateError } = await admin.from("supplier_order_fulfillments")
-          .update(updatePatch).eq("id", fulfillment.id).eq("owner_id", ownerId);
-        if (updateError) throw new Error("CJ tracking was read, but Mercova could not save the shipment update.");
-        synced.push({
-          fulfillmentId: fulfillment.id, fromCountryCode: fulfillment.from_country_code,
-          cjOrderNumber: fulfillment.cj_order_number, cjOrderStatus: cjStatus,
-          trackingNumber: trackingNumber || fulfillment.tracking_number,
-          trackingProvider: trackingProvider || fulfillment.tracking_provider,
-          trackingUrl: trackingUrl || fulfillment.tracking_url,
-        });
-      }
-
-      const refreshed = await admin.from("supplier_order_fulfillments")
-        .select("cj_order_status,tracking_number,tracking_provider,tracking_url,delivered_at")
-        .eq("order_id", orderId).eq("owner_id", ownerId).eq("provider", "cjdropshipping").eq("status", "submitted");
-      if (refreshed.error) throw new Error("Tracking was synchronized, but the final shipment state could not be checked.");
-      const rows = refreshed.data ?? [];
-      const allDelivered = rows.length > 0 && rows.every((row) => String(row.cj_order_status ?? "").toUpperCase() === "DELIVERED");
-      const anyShipped = rows.some((row) => ["SHIPPED", "DELIVERED"].includes(String(row.cj_order_status ?? "").toUpperCase()));
-      const trackingRows = rows.filter((row) => typeof row.tracking_number === "string" && row.tracking_number.trim());
-      const trackingNumbers = [...new Set(trackingRows.map((row) => String(row.tracking_number).trim()))];
-      const trackingProviders = [...new Set(trackingRows.map((row) => String(row.tracking_provider ?? "").trim()).filter(Boolean))];
-      const trackingUrls = [...new Set(trackingRows.map((row) => String(row.tracking_url ?? "").trim()).filter(Boolean))];
-
-      const requestedStatus = allDelivered ? "delivered" : (anyShipped ? "shipped" : order.status);
-      let finalOrderStatus = order.status;
-      if (["shipped", "delivered"].includes(requestedStatus)) {
-        const { data: appliedStatus, error: statusError } = await admin.rpc("sync_cj_order_status", {
-          p_order_id: orderId,
-          p_owner_id: ownerId,
-          p_next_status: requestedStatus,
-          p_tracking_carrier: trackingProviders.length === 1 ? trackingProviders[0] : "CJ Dropshipping",
-          p_tracking_number: trackingNumbers.join(", ").slice(0, 500),
-          p_tracking_url: trackingUrls.length === 1 ? trackingUrls[0] : null,
-          p_tracking_numbers: trackingNumbers,
-        });
-        if (statusError) throw new Error("CJ tracking was synchronized, but Mercova could not update the order safely.");
-        finalOrderStatus = String(appliedStatus ?? order.status);
-      }
-
-      return response({
-        success: true, orderStatus: finalOrderStatus, shipments: synced,
-        message: finalOrderStatus === "delivered" && order.status !== "delivered" ? "CJ confirmed delivery for all supplier shipments."
-          : finalOrderStatus === "shipped" && order.status !== "shipped" ? "CJ shipment and tracking details synchronized."
-          : trackingNumbers.length ? "Latest CJ tracking details synchronized."
-          : "CJ has not generated a tracking number yet. Check again after the supplier dispatches the order.",
-      });
+    if (action === "sync_tracking_batch") {
+      if (!isCronRequest) return response({ error: "Scheduled tracking authorization is required." }, 401);
+      return response(await syncCJTrackingBatch(admin));
     }
 
     if (action === "remove_saved") {
