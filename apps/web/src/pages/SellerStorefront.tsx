@@ -11,6 +11,7 @@ type Product = {
   id: string; name: string; slug: string; short_description: string | null; external_image_url: string | null;
   price: number; compare_at_price: number | null; currency: string; stock_quantity: number | null; reserved_quantity: number;
   product_variants?: { id: string; is_active: boolean }[];
+  source_provider?: string | null;
   categories: { name: string } | null;
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
 };
@@ -68,7 +69,7 @@ export default function SellerStorefront() {
       }
       setStore(storeData as Store);
       const { data: productData, error: productError, count: productCount } = await supabase.from('products')
-        .select('id,name,slug,short_description,external_image_url,price,compare_at_price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order),product_variants(id,is_active)', { count: 'exact' })
+        .select('id,name,slug,short_description,external_image_url,price,compare_at_price,currency,stock_quantity,reserved_quantity,categories(name),product_images(storage_path,alt_text,sort_order),product_variants(id,is_active),source_provider', { count: 'exact' })
         .eq('owner_id', storeData.owner_id)
         .eq('status', 'published')
         .eq('is_active', true)
