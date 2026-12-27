@@ -108,7 +108,7 @@ returns void
 language plpgsql
 security definer
 set search_path = ''
-as $
+as $phase24b_cron$
 declare
   v_project_url text;
   v_cron_secret text;
@@ -133,7 +133,7 @@ begin
     timeout_milliseconds := 120000
   );
 end;
-$$;
+$phase24b_cron$;
 
 revoke all on function private.invoke_cj_tracking_cron() from public, anon, authenticated;
 
