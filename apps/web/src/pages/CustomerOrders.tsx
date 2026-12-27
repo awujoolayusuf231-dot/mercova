@@ -178,12 +178,12 @@ export default function CustomerOrders() {
     if (loadError) setError(loadError.message);
     else {
       const baseRows = (data ?? []) as unknown as MarketplaceOrder[];
-      const { data: shipmentRows, error: shipmentError } = await supabase.rpc('get_customer_order_shipments', {
-        p_order_ids: baseRows.map((order) => order.id),
-      });
-      if (shipmentError) setError('Order details loaded, but CJ tracking could not be retrieved: ' + shipmentError.message);
+      const shipmentResult = baseRows.length
+        ? await supabase.rpc('get_customer_order_shipments', { p_order_ids: baseRows.map((order) => order.id) })
+        : { data: [], error: null };
+      if (shipmentResult.error) setError('Order details loaded, but CJ tracking could not be retrieved: ' + shipmentResult.error.message);
       const byOrder = new Map<string, CustomerShipment[]>();
-      for (const shipment of (shipmentRows ?? []) as (CustomerShipment & { order_id: string })[]) {
+      for (const shipment of (shipmentResult.data ?? []) as (CustomerShipment & { order_id: string })[]) {
         const rowsForOrder = byOrder.get(shipment.order_id) ?? [];
         rowsForOrder.push(shipment);
         byOrder.set(shipment.order_id, rowsForOrder);
@@ -213,11 +213,11 @@ export default function CustomerOrders() {
     if (queryError) setError(queryError.message);
     else {
       const baseRows = (data ?? []) as unknown as MarketplaceOrder[];
-      const { data: shipmentRows } = await supabase.rpc('get_customer_order_shipments', {
-        p_order_ids: baseRows.map((order) => order.id),
-      });
+      const shipmentResult = baseRows.length
+        ? await supabase.rpc('get_customer_order_shipments', { p_order_ids: baseRows.map((order) => order.id) })
+        : { data: [], error: null };
       const byOrder = new Map<string, CustomerShipment[]>();
-      for (const shipment of (shipmentRows ?? []) as (CustomerShipment & { order_id: string })[]) {
+      for (const shipment of (shipmentResult.data ?? []) as (CustomerShipment & { order_id: string })[]) {
         const rowsForOrder = byOrder.get(shipment.order_id) ?? [];
         rowsForOrder.push(shipment);
         byOrder.set(shipment.order_id, rowsForOrder);
