@@ -122,7 +122,7 @@ begin
   from vault.decrypted_secrets where name = 'mercova_supabase_secret_key' limit 1;
 
   if coalesce(v_project_url, '') = '' or coalesce(v_cron_secret, '') = '' or coalesce(v_api_key, '') = '' then
-    raise warning 'Mercova CJ tracking cron is waiting for Vault secrets mercova_cj_tracking_cron_secret and secret_key.';
+    raise warning 'Mercova CJ tracking cron is waiting for Vault secrets mercova_cj_tracking_cron_secret and mercova_supabase_secret_key.';
     return;
   end if;
 
