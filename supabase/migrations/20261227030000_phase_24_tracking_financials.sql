@@ -67,7 +67,7 @@ alter table public.supplier_order_fulfillments
 
 alter table public.supplier_order_fulfillments
   add constraint supplier_fulfillment_tracking_url_valid
-  check (tracking_url is null or tracking_url ~ '^https?://');
+  check (tracking_url is null or tracking_url ~* '^https?://');
 
 create index if not exists supplier_order_fulfillments_tracking_idx
   on public.supplier_order_fulfillments(order_id, last_tracking_sync_at desc);
@@ -206,7 +206,7 @@ begin
   update public.orders
   set tracking_carrier = nullif(left(coalesce(p_tracking_carrier,''),100),''),
       tracking_number = nullif(left(coalesce(p_tracking_number,''),500),''),
-      tracking_url = case when p_tracking_url ~ '^https?://' then left(p_tracking_url,500) else null end,
+      tracking_url = case when p_tracking_url ~* '^https?://' then left(p_tracking_url,500) else null end,
       status = v_to_status,
       shipped_at = case when v_to_status = 'shipped' and shipped_at is null then now() else shipped_at end,
       delivered_at = case when v_to_status = 'delivered' and delivered_at is null then now() else delivered_at end
