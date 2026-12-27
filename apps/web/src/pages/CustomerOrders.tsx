@@ -183,7 +183,7 @@ export default function CustomerOrders() {
       });
       if (shipmentError) setError('Order details loaded, but CJ tracking could not be retrieved: ' + shipmentError.message);
       const byOrder = new Map<string, CustomerShipment[]>();
-      for (const shipment of (shipmentRows ?? []) as CustomerShipment[] & { order_id: string }[]) {
+      for (const shipment of (shipmentRows ?? []) as (CustomerShipment & { order_id: string })[]) {
         const rowsForOrder = byOrder.get(shipment.order_id) ?? [];
         rowsForOrder.push(shipment);
         byOrder.set(shipment.order_id, rowsForOrder);
@@ -217,7 +217,7 @@ export default function CustomerOrders() {
         p_order_ids: baseRows.map((order) => order.id),
       });
       const byOrder = new Map<string, CustomerShipment[]>();
-      for (const shipment of (shipmentRows ?? []) as CustomerShipment[] & { order_id: string }[]) {
+      for (const shipment of (shipmentRows ?? []) as (CustomerShipment & { order_id: string })[]) {
         const rowsForOrder = byOrder.get(shipment.order_id) ?? [];
         rowsForOrder.push(shipment);
         byOrder.set(shipment.order_id, rowsForOrder);
