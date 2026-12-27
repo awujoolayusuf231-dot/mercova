@@ -232,6 +232,50 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setBusy(false);
   }
 
+  async function deleteProduct(item: ProductRow) {
+    const confirmed = window.confirm(
+      'Permanently delete "' + item.name + '" from your Mercova inventory? This removes the listing and its supplier/product setup. Existing order records keep their saved product name, quantity and price, but will no longer link to this listing. This cannot be undone.'
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    setError('');
+    setNotice('');
+
+    const imagePaths = (item.product_images ?? []).map((image) => image.storage_path);
+    const { data: deleted, error: deleteError } = await supabase
+      .from('products')
+      .delete()
+      .eq('id', item.id)
+      .eq('owner_id', ownerId)
+      .select('id')
+      .maybeSingle();
+
+    if (deleteError) {
+      setError('This product could not be deleted: ' + deleteError.message);
+      setBusy(false);
+      return;
+    }
+    if (!deleted?.id) {
+      setError('Mercova could not confirm deletion. Refresh your inventory and try again. If the issue continues, contact support.');
+      setBusy(false);
+      return;
+    }
+
+    let cleanupWarning = '';
+    if (imagePaths.length) {
+      const { error: storageError } = await supabase.storage.from('product-images').remove(imagePaths);
+      if (storageError) cleanupWarning = ' The listing is deleted, but some image files could not be cleaned up automatically.';
+    }
+
+    if (editing?.id === item.id) setEditing(null);
+    setItems((current) => current.filter((product) => product.id !== item.id));
+    setTotal((current) => Math.max(0, current - 1));
+    setNotice('"' + item.name + '" was deleted from your inventory.' + cleanupWarning);
+    onChanged?.();
+    setBusy(false);
+  }
+
   if (loading) return <div className="mt-8 rounded-2xl bg-white p-8 text-sm text-[#777]">Loading your product inventory…</div>;
 
   return (
@@ -266,7 +310,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
           {imageUrl ? <img src={imageUrl} alt="" className="h-20 w-20 rounded-xl bg-gray-100 object-cover" /> : <div className="grid h-20 w-20 place-items-center rounded-xl bg-gray-100 text-[10px] text-gray-400">No image</div>}
           <div className="min-w-[180px] flex-1"><div className="flex flex-wrap items-center gap-2"><span className="text-[9px] font-extrabold uppercase tracking-wider text-[#D71920]">{categories.find((c) => c.id === item.category_id)?.name ?? 'Uncategorised'}</span>{source && <span className="rounded-full bg-blue-50 px-2 py-1 text-[9px] font-bold text-blue-700">CJ IMPORT</span>}</div><h3 className="mt-1 text-sm font-extrabold">{item.name}</h3><p className="mt-1 text-xs font-bold">{money(Number(item.price))} · {item.stock_quantity == null ? 'Stock not tracked' : item.stock_quantity + ' in stock'}</p>{source && <p className="mt-1 text-[10px] text-[#888]">Supplier cost {Number(source.source_price).toFixed(2)} {source.source_currency} · {source.auto_update_price ? 'Daily FX auto-pricing on' : 'Manual price'}</p>}<p className="mt-1 text-[10px] text-[#999]">Added {new Date(item.created_at).toLocaleDateString()}</p>{item.status === 'published' && <a href={'/product/' + item.slug} className="mt-1 inline-flex text-[10px] font-bold text-[#D71920]">View live product ↗</a>}</div>
           <span className={'rounded-full px-3 py-2 text-[10px] font-extrabold ' + (statusStyle[item.status] ?? statusStyle.draft)}>{item.status.replace('_',' ')}</span>
-          <div className="flex flex-wrap gap-2"><button type="button" onClick={() => startEdit(item)} className="rounded-full border border-black/10 px-4 py-2.5 text-[10px] font-bold">Edit product</button>{['draft','rejected'].includes(item.status) && <button type="button" disabled={busy} onClick={() => void submitForReview(item)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">Submit for review</button>}</div>
+          <div className="flex flex-wrap gap-2"><button type="button" onClick={() => startEdit(item)} className="rounded-full border border-black/10 px-4 py-2.5 text-[10px] font-bold">Edit product</button><button type="button" disabled={busy} onClick={() => void deleteProduct(item)} className="rounded-full border border-red-200 px-4 py-2.5 text-[10px] font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{busy ? 'Working…' : 'Delete product'}</button>{['draft','rejected'].includes(item.status) && <button type="button" disabled={busy} onClick={() => void submitForReview(item)} className="rounded-full bg-[#D71920] px-4 py-2.5 text-[10px] font-extrabold text-white disabled:opacity-50">Submit for review</button>}</div>
         </article>;
       })}
       {items.length < total && <div className="pt-4 text-center"><button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="rounded-full border border-black/15 bg-white px-7 py-3 text-xs font-extrabold disabled:opacity-50">{loadingMore ? 'Loading products…' : 'Load more products'}</button><p className="mt-2 text-[10px] text-[#999]">Showing {items.length} of {total} listings</p></div>}
