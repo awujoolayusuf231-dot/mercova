@@ -92,8 +92,6 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
   const [marginPercent, setMarginPercent] = useState('30');
   const [autoUpdatePrice, setAutoUpdatePrice] = useState(true);
   const [manualSellingPrice, setManualSellingPrice] = useState('');
-  const [shippingMode, setShippingMode] = useState<'included' | 'separate'>('separate');
-  const [shippingFeeNgn, setShippingFeeNgn] = useState('');
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -195,12 +193,9 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
     if (!item.source_price || Number(item.source_price) <= 0) { setError('CJ did not provide a valid supplier price for this product.'); return; }
     if (!exchangeRate || !Number.isFinite(exchangeRate.rate) || exchangeRate.rate <= 0) { setError('A current USD/NGN exchange rate is required before creating this listing.'); return; }
     if (!Number.isFinite(margin) || margin < 0 || margin > 1000) { setError('Enter a profit margin between 0 and 1000 percent.'); return; }
-    if (shippingMode === 'included' && autoUpdatePrice) { setError('Turn off automatic pricing and enter a final selling price that already includes nationwide delivery.'); return; }
-    const flatShippingFee = shippingMode === 'separate' ? Number(shippingFeeNgn) : 0;
-    if (shippingMode === 'separate' && (!Number.isFinite(flatShippingFee) || flatShippingFee <= 0)) { setError('Enter a nationwide delivery fee greater than zero, or choose included shipping.'); return; }
     if (!Number.isFinite(price) || price <= 0) { setError('Enter a valid selling price.'); return; }
     const minimumLandedCost = Number(item.source_price) * exchangeRate.rate;
-    if (price < minimumLandedCost) { setError('Selling price cannot be below the supplier cost' + (shippingMode === 'included' ? ' plus included shipping' : '') + '.'); return; }
+    if (price < minimumLandedCost) { setError('Selling price cannot be below the supplier cost.'); return; }
     setBusy(true);
     let productId = '';
     try {
@@ -232,10 +227,12 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         ...imageList(item.image_url),
         ...variants.map((variant) => variant.image_url).filter((url): url is string => Boolean(url)),
       ])].slice(0, 20);
+
       const { data: product, error: productError } = await supabase.from('products').insert({
         owner_id: authData.user.id,
         created_by: authData.user.id,
         owner_role: ownerRole,
+        source_provider: 'cjdropshipping',
         category_id: listingCategoryId,
         name: String(details.productNameEn || details.nameEn || item.title).slice(0, 200),
         slug: slugBase + '-' + crypto.randomUUID().slice(0, 8),
@@ -248,10 +245,10 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         status: 'draft',
         is_active: true,
         external_image_url: images[0] || item.image_url,
-        shipping_mode: shippingMode,
-        shipping_fee: flatShippingFee,
+        shipping_mode: 'seller_arranged',
+        shipping_fee: 0,
         shipping_country_code: null,
-        shipping_method: null,
+        shipping_method: 'CJ live international quote',
         shipping_eta: null,
         shipping_quote_updated_at: null,
         shipping_quote_expires_at: null,
@@ -275,10 +272,10 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
         margin_percent: margin,
         auto_update_price: autoUpdatePrice,
         variant_data: item.variant_data ?? [],
-        shipping_mode: shippingMode,
+        shipping_mode: 'seller_arranged',
         shipping_cost_usd: 0,
         shipping_country_code: null,
-        shipping_method: null,
+        shipping_method: 'CJ live international quote',
         shipping_eta: null,
         shipping_quotes: [],
         shipping_postal_code: null,
@@ -298,7 +295,6 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
       setNotice(item.title + ' has been added to My Products as a draft. ' + detailDescription.length + ' description characters and ' + variants.length + ' variants were imported.' + imageNotice + ' Edit the listing and submit it for Mercova review when ready.');
       setPublishingItemId(null);
       setManualSellingPrice('');
-      setShippingFeeNgn('');
       onProductCreated?.();
     } catch (caught) {
       if (productId) await supabase.from('products').delete().eq('id', productId);
@@ -405,7 +401,7 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
           <div className="flex flex-wrap items-center gap-4">
             {item.image_url ? <img src={item.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-16 w-16 rounded-lg bg-[#f5f5f5] object-contain" /> : <div className="grid h-16 w-16 place-items-center rounded-lg bg-[#f5f5f5] text-[9px] text-[#aaa]">No image</div>}
             <div className="min-w-[160px] flex-1"><p className="text-xs font-extrabold">{item.title}</p><p className="mt-1 text-[10px] text-[#888]">CJ ID: {item.external_product_id} · SKU: {item.external_sku || '—'}</p><p className="mt-1 text-[10px] text-[#888]">{item.variant_data?.length ?? 0} variant record(s) · {usd(item.source_price)}</p></div>
-            <div className="flex flex-wrap gap-2"><button disabled={busy || !exchangeRate || !item.source_price} type="button" onClick={() => { setPublishingItemId(publishingItemId === item.id ? null : item.id); setListingCategoryId(categories[0]?.id ?? ''); setMarginPercent('30'); setAutoUpdatePrice(true); setManualSellingPrice(''); setShippingFeeNgn(''); setShippingMode('separate'); }} className="rounded-full bg-[#D71920] px-4 py-2 text-[10px] font-extrabold text-white disabled:opacity-50">{publishingItemId === item.id ? 'Close listing form' : 'Add to My Products'}</button><button disabled={busy} type="button" onClick={() => void removeItem(item)} className="rounded-full border border-black/10 px-4 py-2 text-[10px] font-bold text-[#777] disabled:opacity-50">Remove</button></div>
+            <div className="flex flex-wrap gap-2"><button disabled={busy || !exchangeRate || !item.source_price} type="button" onClick={() => { setPublishingItemId(publishingItemId === item.id ? null : item.id); setListingCategoryId(categories[0]?.id ?? ''); setMarginPercent('30'); setAutoUpdatePrice(true); setManualSellingPrice(''); }} className="rounded-full bg-[#D71920] px-4 py-2 text-[10px] font-extrabold text-white disabled:opacity-50">{publishingItemId === item.id ? 'Close listing form' : 'Add to My Products'}</button><button disabled={busy} type="button" onClick={() => void removeItem(item)} className="rounded-full border border-black/10 px-4 py-2 text-[10px] font-bold text-[#777] disabled:opacity-50">Remove</button></div>
           </div>
           {publishingItemId === item.id && <div className="mt-4 rounded-xl bg-[#fafafa] p-4">
             <p className="text-xs font-extrabold">Create Mercova product draft</p>
@@ -414,28 +410,18 @@ export default function SellerCJIntegration({ ownerRole, onProductCreated }: { o
               <label className="text-[10px] font-bold">Mercova category<select value={listingCategoryId} onChange={(e) => setListingCategoryId(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs"><option value="">Choose category</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
               <label className="text-[10px] font-bold">Profit margin (%)<input type="number" min="0" max="1000" step="0.5" value={marginPercent} onChange={(e) => setMarginPercent(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" /></label>
               <div className="rounded-lg border border-black/[.06] bg-white p-3 sm:col-span-2">
-                <p className="text-xs font-extrabold">Nationwide shipping pricing</p>
-                <p className="mt-1 text-[10px] leading-5 text-[#777]">The buyer enters their own delivery postcode at checkout. CJ freight is calculated against the buyer's address when the order is fulfilled, not against a seller-entered postcode.</p>
-                <label className="mt-3 block text-[10px] font-bold">How should shipping be charged?
-                  <select value={shippingMode} onChange={(e) => { const mode = e.target.value as 'included' | 'separate'; setShippingMode(mode); if (mode === 'included') setAutoUpdatePrice(false); }} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs">
-                    <option value="separate">Charge a flat nationwide delivery fee</option>
-                    <option value="included">Include delivery in my product price</option>
-                  </select>
-                </label>
-                {shippingMode === 'separate' && <label className="mt-3 block text-[10px] font-bold">Flat nationwide delivery fee per unit (₦)
-                  <input required type="number" min="1" step="1" value={shippingFeeNgn} onChange={(e) => setShippingFeeNgn(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="e.g. 2500" />
-                </label>}
-                <p className="mt-2 text-[10px] leading-5 text-[#777]">{shippingMode === 'included' ? 'The buyer will not pay an extra delivery fee. Automatic price updates are turned off so you can enter a final product price that already covers nationwide delivery.' : 'The buyer pays this flat fee at checkout. Any difference from CJ’s final freight cost is the seller’s responsibility.'}</p>
+                <p className="text-xs font-extrabold">International delivery</p>
+                <p className="mt-1 text-[10px] leading-5 text-[#777]">CJ products are available for international delivery only. Mercova calculates the actual CJ freight using the buyer's country and postcode at checkout, then adds that amount to the order total. Nigerian delivery is not available for CJ imports; manual Mercova products remain available nationwide.</p>
               </div>
               <label className="flex items-center gap-2 text-[10px] font-semibold sm:col-span-2"><input type="checkbox" checked={autoUpdatePrice} onChange={(e) => setAutoUpdatePrice(e.target.checked)} />Automatically recalculate product pricing when the daily USD/NGN rate refreshes</label>
               {!autoUpdatePrice && <label className="text-[10px] font-bold sm:col-span-2">Your selling price (₦)<input type="number" min="1" step="1" value={manualSellingPrice} onChange={(e) => setManualSellingPrice(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="Enter your selling price" /></label>}
               <div className="rounded-lg bg-white p-3 sm:col-span-2">
-                <p className="text-[10px] text-[#777]">Supplier cost: {usd(item.source_price)} · Shipping: {shippingMode === 'included' ? 'included in your price' : 'separate flat fee ' + money(Number(shippingFeeNgn) || 0)} · Exchange rate: {exchangeRate ? '₦' + exchangeRate.rate.toFixed(2) + ' / USD' : 'Unavailable'}</p>
+                <p className="text-[10px] text-[#777]">Supplier cost: {usd(item.source_price)} · Shipping: live international CJ quote at checkout · Exchange rate: {exchangeRate ? '₦' + exchangeRate.rate.toFixed(2) + ' / USD' : 'Unavailable'}</p>
                 <p className="mt-1 text-sm font-black">Estimated product price: {autoUpdatePrice ? money(estimatedSellingPrice(item)) : (manualSellingPrice ? money(Number(manualSellingPrice)) : 'Enter a price')}</p>
-                <p className="mt-1 text-[10px] text-[#777]">{shippingMode === 'included' ? 'Shipping will be included in this product price.' : 'Shipping will be added separately to the order total at checkout.'}</p>
+                <p className="mt-1 text-[10px] text-[#777]">Actual international CJ freight is quoted for the buyer's destination and added to the order total at checkout.</p>
               </div>
             </div>
-            <button disabled={busy || !listingCategoryId || !exchangeRate || (shippingMode === 'separate' && !(Number(shippingFeeNgn) > 0))} type="button" onClick={() => void createMercovaListing(item)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Creating draft…' : 'Create draft in My Products'}</button>
+            <button disabled={busy || !listingCategoryId || !exchangeRate} type="button" onClick={() => void createMercovaListing(item)} className="mt-4 rounded-full bg-[#D71920] px-5 py-3 text-[10px] font-extrabold text-white disabled:opacity-50">{busy ? 'Creating draft…' : 'Create draft in My Products'}</button>
           </div>}
         </article>)}</div>}
       </section>

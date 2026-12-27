@@ -9,6 +9,7 @@ const corsHeaders = {
 const CJ_BASE = "https://developers.cjdropshipping.com/api2.0/v1";
 
 type Json = Record<string, unknown>;
+type AdminClient = any;
 type Connection = {
   id: string;
   owner_id: string;
@@ -39,17 +40,23 @@ function base64ToBytes(value: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 async function encryptionKey(): Promise<CryptoKey> {
   const configured = Deno.env.get("CJ_CREDENTIAL_ENCRYPTION_KEY") ?? "";
   if (!configured) throw new Error("CJ_CREDENTIAL_ENCRYPTION_KEY is not configured in Supabase Edge Function secrets.");
   const raw = base64ToBytes(configured);
   if (raw.length !== 32) throw new Error("CJ_CREDENTIAL_ENCRYPTION_KEY must be a base64-encoded 32-byte key.");
-  return await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+  return await crypto.subtle.importKey("raw", toArrayBuffer(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
 async function encryptSecret(value: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await encryptionKey(), new TextEncoder().encode(value));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv: toArrayBuffer(iv) }, await encryptionKey(), toArrayBuffer(new TextEncoder().encode(value)));
   return bytesToBase64(iv) + "." + bytesToBase64(new Uint8Array(encrypted));
 }
 
@@ -57,9 +64,9 @@ async function decryptSecret(value: string): Promise<string> {
   const [ivPart, cipherPart] = value.split(".");
   if (!ivPart || !cipherPart) throw new Error("Stored supplier credentials could not be decrypted. Reconnect your CJ account.");
   const plain = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: base64ToBytes(ivPart) },
+    { name: "AES-GCM", iv: toArrayBuffer(base64ToBytes(ivPart)) },
     await encryptionKey(),
-    base64ToBytes(cipherPart),
+    toArrayBuffer(base64ToBytes(cipherPart)),
   );
   return new TextDecoder().decode(plain);
 }
@@ -165,7 +172,7 @@ function variantOriginCode(variant: Json): string | null {
   return typeof candidate === "string" && /^[A-Z]{2}$/i.test(candidate.trim()) ? candidate.trim().toUpperCase() : null;
 }
 
-async function requireSeller(admin: ReturnType<typeof createClient>, userId: string, requireActiveSubscription: boolean) {
+async function requireSeller(admin: AdminClient, userId: string, requireActiveSubscription: boolean) {
   const { data: roles, error } = await admin.from("user_roles")
     .select("role").eq("user_id", userId).eq("status", "active").in("role", ["vendor", "supplier"]);
   if (error) throw new Error("Could not verify your seller permissions.");
@@ -181,7 +188,7 @@ async function requireSeller(admin: ReturnType<typeof createClient>, userId: str
   }
 }
 
-async function getConnection(admin: ReturnType<typeof createClient>, ownerId: string): Promise<Connection> {
+async function getConnection(admin: AdminClient, ownerId: string): Promise<Connection> {
   const { data, error } = await admin.from("vendor_supplier_connections").select("*")
     .eq("owner_id", ownerId).eq("provider", "cjdropshipping").maybeSingle();
   if (error) throw new Error("Could not load your CJ connection.");
@@ -189,7 +196,7 @@ async function getConnection(admin: ReturnType<typeof createClient>, ownerId: st
   return data as Connection;
 }
 
-async function accessToken(admin: ReturnType<typeof createClient>, connection: Connection): Promise<string> {
+async function accessToken(admin: AdminClient, connection: Connection): Promise<string> {
   const expiresAt = connection.access_token_expires_at ? new Date(connection.access_token_expires_at).getTime() : 0;
   if (expiresAt > Date.now() + 5 * 60 * 1000) return await decryptSecret(connection.encrypted_access_token);
 
@@ -212,7 +219,7 @@ async function accessToken(admin: ReturnType<typeof createClient>, connection: C
 }
 
 
-async function refreshExchangeRate(admin: ReturnType<typeof createClient>, ownerId: string): Promise<Json> {
+async function refreshExchangeRate(admin: AdminClient, ownerId: string): Promise<Json> {
   const { data: cached, error: cachedError } = await admin.from("supplier_exchange_rates")
     .select("base_currency,quote_currency,rate,rate_date,provider,fetched_at")
     .eq("base_currency", "USD").eq("quote_currency", "NGN").maybeSingle();
@@ -274,6 +281,36 @@ async function refreshExchangeRate(admin: ReturnType<typeof createClient>, owner
   return { baseCurrency: "USD", quoteCurrency: "NGN", rate, rateDate, fetchedAt, stale, autoUpdatedProducts };
 }
 
+async function currentFreightExchangeRate(admin: AdminClient): Promise<number> {
+  const { data: cached, error } = await admin.from("supplier_exchange_rates")
+    .select("rate,rate_date").eq("base_currency", "USD").eq("quote_currency", "NGN").maybeSingle();
+  if (error) throw new Error("Could not read Mercova's USD/NGN exchange rate.");
+  const today = new Date().toISOString().slice(0, 10);
+  let rate = Number(cached?.rate ?? 0);
+  if (!cached || String(cached.rate_date ?? "") < today) {
+    try {
+      const response = await fetch("https://open.er-api.com/v6/latest/USD", { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error("Exchange-rate provider returned HTTP " + response.status + ".");
+      const payload = asRecord(await response.json());
+      const rates = asRecord(payload.rates);
+      const freshRate = Number(rates.NGN);
+      if (payload.result !== "success" || !Number.isFinite(freshRate) || freshRate <= 0) {
+        throw new Error("Exchange-rate provider returned an invalid USD/NGN rate.");
+      }
+      rate = freshRate;
+      const { error: saveError } = await admin.from("supplier_exchange_rates").upsert({
+        base_currency: "USD", quote_currency: "NGN", rate, rate_date: today,
+        provider: "open.er-api.com", fetched_at: new Date().toISOString(),
+      }, { onConflict: "base_currency,quote_currency" });
+      if (saveError) throw new Error("The current freight exchange rate could not be saved.");
+    } catch (caught) {
+      if (!cached || !Number.isFinite(rate) || rate <= 0) throw caught;
+    }
+  }
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error("Mercova's USD/NGN exchange rate is unavailable.");
+  return rate;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return response({ error: "Method not allowed." }, 405);
@@ -292,7 +329,245 @@ Deno.serve(async (req: Request) => {
     const ownerId = authData.user.id;
     const input = asRecord(await req.json());
     const action = typeof input.action === "string" ? input.action : "";
-    await requireSeller(admin, ownerId, ["connect", "search", "import", "exchange_rate"].includes(action));
+    if (action !== "create_checkout_orders") await requireSeller(admin, ownerId, ["connect", "search", "import", "exchange_rate"].includes(action));
+
+
+    if (action === "create_checkout_orders") {
+      const checkoutId = typeof input.checkoutId === "string" ? input.checkoutId.trim() : "";
+      const rawItems = Array.isArray(input.items) ? input.items.map(asRecord) : [];
+      const mergedItems = new Map<string, Json>();
+      for (const line of rawItems) {
+        const productId = String(line.product_id ?? "");
+        const variantId = typeof line.variant_id === "string" ? line.variant_id : "";
+        const key = productId + ":" + variantId;
+        const existing = mergedItems.get(key);
+        if (existing) existing.quantity = Number(existing.quantity ?? 0) + Number(line.quantity ?? 0);
+        else mergedItems.set(key, { ...line, product_id: productId, variant_id: variantId || null });
+      }
+      const items = [...mergedItems.values()];
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      if (!uuidPattern.test(checkoutId) || !items.length || items.length > 50 ||
+          items.some((line) => !uuidPattern.test(String(line.product_id ?? "")) ||
+            !Number.isInteger(Number(line.quantity)) || Number(line.quantity) < 1 || Number(line.quantity) > 99)) {
+        return response({ error: "Your checkout session or cart is invalid. Refresh your cart and try again." }, 400);
+      }
+      const address = asRecord(input.shippingAddress);
+      const postalCode = String(address.postal_code ?? "").trim().slice(0, 20);
+      let destinationCode = "";
+      try {
+        destinationCode = countryCodeForCJ(address.country);
+      } catch {
+        try {
+          destinationCode = countryCodeForCJ(address.country_code);
+        } catch {
+          // Manual-only checkouts do not require a CJ destination code.
+        }
+      }
+      if (postalCode.length < 2 || !/^[A-Za-z0-9\s-]{2,20}$/.test(postalCode)) return response({ error: "Enter a valid delivery postcode before placing your order." }, 400);
+      const { data: existingOrders, error: existingOrdersError } = await admin.from("orders")
+        .select("id,order_number,seller_id,seller_store_name_snapshot,currency,total_amount,shipping_total,status,created_at")
+        .eq("buyer_id", ownerId).eq("checkout_id", checkoutId).order("created_at", { ascending: true });
+      if (existingOrdersError) throw new Error("Could not check whether this checkout was already placed.");
+      if (existingOrders?.length) {
+        return response({
+          success: true,
+          reused: true,
+          orders: existingOrders.map((order) => ({
+            id: order.id, order_number: order.order_number, seller_id: order.seller_id,
+            seller_name: order.seller_store_name_snapshot, currency: String(order.currency).trim(),
+            total_amount: order.total_amount, shipping_total: order.shipping_total, status: order.status,
+          })),
+        });
+      }
+      if (destinationCode === "NG" && items.length) {
+        const productIds = [...new Set(items.map((line) => String(line.product_id ?? "")).filter(Boolean))];
+        const { data: localSources, error: localSourceError } = await admin.from("vendor_product_sources")
+          .select("product_id").eq("provider", "cjdropshipping").in("product_id", productIds);
+        if (localSourceError) throw new Error("Could not verify CJ product delivery eligibility.");
+        if ((localSources ?? []).length) throw new Error("CJ Dropshipping products are not available for delivery within Nigeria. Please remove the CJ product or use an international delivery address. Manual Mercova products remain available nationwide.");
+      }
+
+      const productIds = [...new Set(items.map((line) => String(line.product_id ?? "")).filter(Boolean))];
+      const { data: products, error: productsError } = await admin.from("products")
+        .select("id,owner_id,currency").in("id", productIds);
+      if (productsError) throw new Error("Could not load the products in your cart.");
+      const productById = new Map((products ?? []).map((product) => [product.id, product]));
+      const cjQuotes: Json[] = [];
+      const exchangeRateBySeller = new Map<string, number>();
+      const tokenBySeller = new Map<string, string>();
+      const sourceByProduct = new Map<string, Json | null>();
+      const productDetailBySellerProduct = new Map<string, Json>();
+
+      for (const line of items) {
+        const productId = String(line.product_id ?? "");
+        const product = productById.get(productId);
+        if (!product) continue;
+        let source = sourceByProduct.get(productId);
+        if (!sourceByProduct.has(productId)) {
+          const { data: savedSource, error: sourceError } = await admin.from("vendor_product_sources")
+            .select("owner_id,external_product_id,variant_data")
+            .eq("product_id", productId).eq("provider", "cjdropshipping").maybeSingle();
+          if (sourceError) throw new Error("Could not verify the CJ supplier mapping for " + productId + ".");
+          source = savedSource ? asRecord(savedSource) : null;
+          sourceByProduct.set(productId, source);
+        }
+        if (!source) continue;
+
+        if (!destinationCode) throw new Error("Enter a supported international delivery country before ordering CJ Dropshipping products.");
+        if (destinationCode === "NG") throw new Error("CJ Dropshipping products cannot be delivered to Nigeria. Choose a manual Mercova listing for Nigerian delivery.");
+        if (String(product.currency ?? "").toUpperCase() !== "NGN") {
+          throw new Error("Live CJ delivery pricing currently supports NGN product listings only. Please contact the seller before ordering this item.");
+        }
+        const quantity = Math.max(1, Math.min(99, Number(line.quantity) || 1));
+        const variantId = typeof line.variant_id === "string" ? line.variant_id : null;
+        const { data: options, error: optionError } = await admin.from("product_variants")
+          .select("id,external_variant_id,sku").eq("product_id", productId);
+        if (optionError) throw new Error("Could not load the selected CJ product option.");
+        const selectedOption = variantId ? (options ?? []).find((option) => option.id === variantId) : null;
+        if (variantId && !selectedOption) throw new Error("The selected product option is no longer available. Refresh your cart.");
+        if (!variantId && (options ?? []).length > 0) throw new Error("Choose a product option before checkout.");
+        const sourceVariants = Array.isArray(source.variant_data) ? source.variant_data.map(asRecord) : [];
+        let sourceVariant = sourceVariants.find((variant) =>
+          (selectedOption?.external_variant_id && String(variant.vid ?? "") === String(selectedOption.external_variant_id)) ||
+          (selectedOption?.sku && String(variant.variantSku ?? "") === String(selectedOption.sku))
+        ) ?? null;
+        if (!sourceVariant && sourceVariants.length === 1) sourceVariant = sourceVariants[0];
+        const cjVariantId = String(selectedOption?.external_variant_id ?? sourceVariant?.vid ?? "").trim();
+        if (!cjVariantId) throw new Error("The CJ variant reference is missing. Ask the seller to refresh this product before checkout.");
+
+        const sellerId = String(source.owner_id);
+        let token = tokenBySeller.get(sellerId);
+        if (!token) {
+          const connection = await getConnection(admin, sellerId);
+          token = await accessToken(admin, connection);
+          tokenBySeller.set(sellerId, token);
+        }
+        const detailKey = sellerId + ":" + String(source.external_product_id);
+        let detail = productDetailBySellerProduct.get(detailKey);
+        if (!detail) {
+          const detailPayload = await cjRequest("/product/productDetail/query", token, { id: source.external_product_id });
+          detail = asRecord(detailPayload.data);
+          productDetailBySellerProduct.set(detailKey, detail);
+        }
+        const inventoryRows = (Array.isArray(detail.variantInventory) ? detail.variantInventory.map(asRecord) : [])
+          .filter((entry) => String(entry.vid ?? "") === cjVariantId)
+          .flatMap((entry) => Array.isArray(entry.inventory) ? entry.inventory.map(asRecord) : []);
+        const savedInventories = Array.isArray(sourceVariant?.inventories) ? sourceVariant.inventories.map(asRecord) : [];
+        const allInventories = [...savedInventories, ...inventoryRows];
+        const stocked = allInventories.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0);
+        const candidateRows = stocked.length ? stocked : allInventories;
+        const origins = [...new Set(candidateRows.map((row) => row.countryCode ?? row.country)
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim().toUpperCase()).filter((value) => /^[A-Z]{2}$/.test(value)))];
+        const preferred = variantOriginCode(sourceVariant ?? {});
+        if (preferred && !origins.includes(preferred)) origins.unshift(preferred);
+        if (!origins.length) throw new Error("CJ has no stocked warehouse for the selected product option.");
+
+        let best: Json | null = null;
+        let origin = "";
+        for (const candidate of origins) {
+          try {
+            const freight = await cjRequest("/logistic/freightCalculate", token, {
+              startCountryCode: candidate, endCountryCode: destinationCode,
+              products: [{ vid: cjVariantId, quantity }], zip: postalCode,
+            });
+            const options = Array.isArray(freight.data) ? freight.data.map(asRecord)
+              .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
+            options.sort((a, b) => Number(a.totalPostageFee ?? a.logisticPrice ?? Number.MAX_SAFE_INTEGER) - Number(b.totalPostageFee ?? b.logisticPrice ?? Number.MAX_SAFE_INTEGER));
+            const candidateBest = options[0];
+            if (candidateBest && (!best || Number(candidateBest.totalPostageFee ?? candidateBest.logisticPrice ?? Number.MAX_SAFE_INTEGER) < Number(best.totalPostageFee ?? best.logisticPrice ?? Number.MAX_SAFE_INTEGER))) {
+              best = candidateBest;
+              origin = candidate;
+            }
+          } catch {
+            // Try the next stocked origin; a warehouse may not serve this destination.
+          }
+        }
+        if (!best || !origin) throw new Error("CJ cannot deliver this product option to the buyer's destination postcode. Choose another product or contact the seller.");
+        const shippingUsd = Number(best.totalPostageFee ?? best.logisticPrice ?? best.wrapPostage ?? 0);
+        if (!Number.isFinite(shippingUsd) || shippingUsd <= 0) throw new Error("CJ returned an invalid international delivery price.");
+
+        let exchangeRate = exchangeRateBySeller.get(sellerId);
+        if (!exchangeRate) {
+          exchangeRate = await currentFreightExchangeRate(admin);
+          exchangeRateBySeller.set(sellerId, exchangeRate);
+        }
+        const shippingNgn = Math.ceil((shippingUsd * exchangeRate) * 100) / 100;
+        cjQuotes.push({
+          product_id: productId, variant_id: variantId, cj_variant_id: cjVariantId,
+          seller_id: sellerId, quantity,
+          shipping_unit_price: shippingNgn / quantity, shipping_line_total: shippingNgn,
+          shipping_cost_usd: shippingUsd, exchange_rate: exchangeRate,
+          logistic_name: String(best.logisticName).slice(0, 100),
+          shipping_eta: String(best.logisticAging ?? "").slice(0, 80),
+          origin_country_code: origin, destination_country_code: destinationCode,
+          postal_code: postalCode, quoted_at: new Date().toISOString(),
+        });
+      }
+
+      // Requote products together by seller and warehouse. CJ charges freight
+      // per shipment, so summing individual-item quotes would overstate delivery.
+      const shipmentGroups = new Map<string, Json[]>();
+      for (const quote of cjQuotes) {
+        const groupKey = String(quote.seller_id) + ":" + String(quote.origin_country_code);
+        const group = shipmentGroups.get(groupKey) ?? [];
+        group.push(quote);
+        shipmentGroups.set(groupKey, group);
+      }
+      for (const group of shipmentGroups.values()) {
+        const sellerId = String(group[0].seller_id);
+        const token = tokenBySeller.get(sellerId);
+        const exchangeRate = exchangeRateBySeller.get(sellerId);
+        if (!token || !exchangeRate) throw new Error("The CJ seller connection or exchange rate expired. Refresh checkout and try again.");
+        const origin = String(group[0].origin_country_code);
+        const productsForShipment = group.map((quote) => ({
+          vid: String(quote.cj_variant_id),
+          quantity: Number(quote.quantity),
+        }));
+        const freight = await cjRequest("/logistic/freightCalculate", token, {
+          startCountryCode: origin,
+          endCountryCode: destinationCode,
+          products: productsForShipment,
+          zip: postalCode,
+        });
+        const options = Array.isArray(freight.data) ? freight.data.map(asRecord)
+          .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
+        options.sort((left, right) => Number(left.totalPostageFee ?? left.logisticPrice ?? Number.MAX_SAFE_INTEGER) - Number(right.totalPostageFee ?? right.logisticPrice ?? Number.MAX_SAFE_INTEGER));
+        const selected = options[0];
+        if (!selected) throw new Error("CJ cannot ship all selected products together from warehouse " + origin + " to the buyer's postcode. Remove an item or contact the seller.");
+        const shipmentUsd = Number(selected.totalPostageFee ?? selected.logisticPrice ?? selected.wrapPostage ?? 0);
+        if (!Number.isFinite(shipmentUsd) || shipmentUsd <= 0) throw new Error("CJ returned an invalid combined shipment price.");
+        const shipmentNgn = Math.ceil(shipmentUsd * exchangeRate * 100) / 100;
+        const weights = group.map((quote) => Math.max(Number(quote.shipping_cost_usd) || 0, 0.01));
+        const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+        let allocatedNgn = 0;
+        for (let index = 0; index < group.length; index += 1) {
+          const quote = group[index];
+          const allocated = index === group.length - 1
+            ? Math.round((shipmentNgn - allocatedNgn) * 100) / 100
+            : Math.floor((shipmentNgn * weights[index] / totalWeight) * 100) / 100;
+          if (allocated <= 0) throw new Error("CJ's combined delivery quote could not be allocated safely across the selected products.");
+          allocatedNgn += allocated;
+          quote.shipping_unit_price = allocated / Math.max(Number(quote.quantity), 1);
+          quote.shipping_line_total = allocated;
+          quote.shipping_cost_usd = shipmentUsd * weights[index] / totalWeight;
+          quote.exchange_rate = exchangeRate;
+          quote.logistic_name = String(selected.logisticName).slice(0, 100);
+          quote.shipping_eta = String(selected.logisticAging ?? "").slice(0, 80);
+        }
+      }
+
+      const { data: created, error: createError } = await admin.rpc("create_marketplace_orders_with_cj_shipping", {
+        p_checkout_id: checkoutId,
+        p_items: items.map((line) => ({ product_id: line.product_id, quantity: line.quantity, variant_id: line.variant_id ?? null })),
+        p_shipping_address: { ...address, country_code: destinationCode },
+        p_buyer_note: typeof input.buyerNote === "string" ? input.buyerNote.slice(0, 1000) : null,
+        p_cj_shipping_quotes: cjQuotes,
+        p_buyer_id: ownerId,
+      });
+      if (createError) throw new Error(createError.message || "Mercova could not create your orders.");
+      return response({ success: true, ...asRecord(created), cjShippingQuotes: cjQuotes });
+    }
 
     if (action === "connect") {
       const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
@@ -374,7 +649,8 @@ Deno.serve(async (req: Request) => {
       if (!productId || productId.length > 200) return response({ error: "A valid CJ product ID is required." }, 400);
       const connection = await getConnection(admin, ownerId);
       const token = await accessToken(admin, connection);
-      const myProductStatus = await ensureCJProductInMyProducts(token, productId);
+      // Catalogue import is independent of supplier-side My Products and freight.
+      // CJ My Products preparation is deferred until a paid order is fulfilled.
       const detailsPayload = await cjRequest("/product/query?pid=" + encodeURIComponent(productId) + "&features=enable_combine", token);
       await new Promise((resolve) => setTimeout(resolve, 1100));
       const variantsPayload = await cjRequest("/product/variant/query?pid=" + encodeURIComponent(productId), token);
@@ -428,7 +704,6 @@ Deno.serve(async (req: Request) => {
       if (typeof details.description !== "string" || !details.description.trim()) {
         details.description = fallbackDescription;
       }
-      details.mercovaMyProductStatus = myProductStatus;
       const title = String(details.productNameEn ?? details.nameEn ?? details.productName ?? details.nameen ?? input.title ?? "CJ product").slice(0, 200);
       const sku = String(details.productSku ?? details.sku ?? input.sku ?? "").slice(0, 200);
       const image = typeof details.bigImage === "string" ? details.bigImage : (typeof details.bigimg === "string" ? details.bigimg : (typeof input.imageUrl === "string" ? input.imageUrl : null));
@@ -481,22 +756,50 @@ Deno.serve(async (req: Request) => {
       for (const variant of variants) {
         const vid = String(variant.vid ?? "").trim();
         if (!vid) throw new Error("A CJ variant ID is missing. Refresh this product in your supplier catalogue.");
-        const inventoryRows = inventoryByVariant.get(vid) ?? [];
-        const origin = variantOriginCode(variant) ?? (() => {
-          const stocked = inventoryRows.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0);
-          const chosen = (stocked.length ? stocked : inventoryRows).find((row) => typeof row.countryCode === "string" && /^[A-Z]{2}$/i.test(String(row.countryCode).trim()));
-          return chosen ? countryCodeForCJ(chosen.countryCode) : null;
-        })();
-        if (!origin) throw new Error("CJ did not return a usable warehouse for variant " + vid + ". Check its stock and warehouse availability.");
-        const freightPayload = await cjRequest("/logistic/freightCalculate", token, {
-          startCountryCode: origin,
-          endCountryCode: destinationCode,
-          products: [{ vid, quantity: 1 }],
-          ...(postalCode ? { zip: postalCode } : {}),
-        });
-        const options = Array.isArray(freightPayload.data) ? freightPayload.data.map(asRecord)
-          .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
-        if (!options.length) throw new Error("CJ has no available shipping method for variant " + vid + " to " + destinationCode + ".");
+        const savedInventories = Array.isArray(variant.inventories)
+          ? variant.inventories.map(asRecord)
+          : [];
+        const inventoryRows = [...savedInventories, ...(inventoryByVariant.get(vid) ?? [])];
+        const stockedRows = inventoryRows.filter((row) =>
+          Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0
+        );
+        const candidateRows = stockedRows.length ? stockedRows : inventoryRows;
+        const candidateOrigins = [...new Set(candidateRows
+          .map((row) => row.countryCode ?? row.country)
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim().toUpperCase())
+          .filter((value) => /^[A-Z]{2}$/.test(value)))];
+        const preferredOrigin = variantOriginCode(variant);
+        if (preferredOrigin && !candidateOrigins.includes(preferredOrigin)) candidateOrigins.unshift(preferredOrigin);
+        if (!candidateOrigins.length) throw new Error("CJ did not return a usable warehouse for variant " + vid + ". Check its stock and warehouse availability.");
+
+        let origin = "";
+        let options: Json[] = [];
+        let lastRouteError = "";
+        for (const candidateOrigin of candidateOrigins) {
+          try {
+            const freightPayload = await cjRequest("/logistic/freightCalculate", token, {
+              startCountryCode: candidateOrigin,
+              endCountryCode: destinationCode,
+              products: [{ vid, quantity: 1 }],
+              ...(postalCode ? { zip: postalCode } : {}),
+            });
+            const available = Array.isArray(freightPayload.data) ? freightPayload.data.map(asRecord)
+              .filter((option) => typeof option.logisticName === "string" && String(option.logisticName).trim()) : [];
+            if (available.length) {
+              origin = candidateOrigin;
+              options = available;
+              break;
+            }
+          } catch (routeError) {
+            lastRouteError = routeError instanceof Error ? routeError.message : "CJ route lookup failed.";
+          }
+        }
+        if (!origin || !options.length) {
+          throw new Error("CJ has no available shipping method for variant " + vid + " to " + destinationCode +
+            ". Checked stocked warehouses: " + candidateOrigins.join(", ") +
+            (lastRouteError ? ". Last CJ response: " + lastRouteError.slice(0, 180) : "") + ".");
+        }
         options.sort((a, b) => Number(a.totalPostageFee ?? a.logisticPrice ?? Number.MAX_SAFE_INTEGER) - Number(b.totalPostageFee ?? b.logisticPrice ?? Number.MAX_SAFE_INTEGER));
         const chosen = options[0];
         const cost = Number(chosen.totalPostageFee ?? chosen.logisticPrice ?? chosen.wrapPostage ?? 0);
@@ -624,6 +927,12 @@ Deno.serve(async (req: Request) => {
           if (vid) inventoryByVariant.set(vid, inventory);
         }
       }
+      const address = asRecord(order.shipping_address);
+      const destinationCode = countryCodeForCJ(address.country_code || address.countryCode || address.country);
+      const countryName = String(address.country ?? "").trim().slice(0, 50);
+      const postalCode = String(address.postal_code ?? address.postalCode ?? address.zip ?? "").trim().slice(0, 20);
+      if (destinationCode === "NG") throw new Error("CJ Dropshipping products are available for international delivery only. This order cannot be submitted to a Nigerian address.");
+      if (!postalCode) throw new Error("The buyer's delivery postcode is required before submitting this order to CJ.");
       const variantRows = productVariants ?? [];
       const groupedLines = new Map<string, { products: Json[]; itemCount: number }>();
 
@@ -650,18 +959,58 @@ Deno.serve(async (req: Request) => {
         if (!variantId) {
           throw new Error("A CJ variant ID is missing for one of the ordered products. Reopen the listing, refresh its CJ variants and ensure the buyer selects a valid option before checkout.");
         }
-        let origin = variantOriginCode(sourceVariant ?? {});
-        if (!origin) {
-          const inventoryRows = inventoryByVariant.get(variantId) ?? [];
-          const availableInventory = inventoryRows.filter((row) => typeof row.countryCode === "string" && String(row.countryCode).trim());
-          const inStock = availableInventory.filter((row) => Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? 0) > 0);
-          const chosenInventory = (inStock.length ? inStock : availableInventory).sort((a, b) =>
-            Number(b.cjInventory ?? b.totalInventory ?? b.inventoryNum ?? 0) - Number(a.cjInventory ?? a.totalInventory ?? a.inventoryNum ?? 0)
-          )[0];
-          if (!chosenInventory) {
-            throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check the product inventory in the connected CJ account before retrying.");
+        const inventoryRows = inventoryByVariant.get(variantId) ?? [];
+        const variantInventories = Array.isArray(sourceVariant?.inventories)
+          ? sourceVariant.inventories.map(asRecord)
+          : [];
+        const allInventories = [...variantInventories, ...inventoryRows];
+        const stockedInventories = allInventories.filter((row) =>
+          Number(row.cjInventory ?? row.totalInventory ?? row.inventoryNum ?? row.quantity ?? 0) > 0
+        );
+        const candidateRows = stockedInventories.length ? stockedInventories : allInventories;
+        const candidateOrigins = [...new Set(candidateRows
+          .map((row) => row.countryCode ?? row.country)
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim().toUpperCase())
+          .filter((value) => /^[A-Z]{2}$/.test(value)))];
+        const preferredOrigin = variantOriginCode(sourceVariant ?? {});
+        if (preferredOrigin && !candidateOrigins.includes(preferredOrigin)) candidateOrigins.unshift(preferredOrigin);
+        if (!candidateOrigins.length) {
+          throw new Error("CJ did not return an available warehouse for variant " + variantId + ". Check its inventory in the connected CJ account.");
+        }
+
+        // Try each stocked warehouse because the first warehouse may not serve
+        // the buyer's destination even when another origin does.
+        let origin: string | null = null;
+        let lastRouteError = "";
+        for (const candidateOrigin of candidateOrigins) {
+          try {
+            const routePayload = await cjRequest("/logistic/freightCalculate", token, {
+              startCountryCode: candidateOrigin,
+              endCountryCode: destinationCode,
+              products: [{ vid: variantId, quantity: Number(item.quantity) }],
+              zip: postalCode,
+            });
+            const routeOptions = Array.isArray(routePayload.data)
+              ? routePayload.data.map(asRecord).filter((option) =>
+                  typeof option.logisticName === "string" && String(option.logisticName).trim()
+                )
+              : [];
+            if (routeOptions.length) {
+              origin = candidateOrigin;
+              break;
+            }
+          } catch (routeError) {
+            lastRouteError = routeError instanceof Error ? routeError.message : "CJ route lookup failed.";
           }
-          origin = countryCodeForCJ(chosenInventory.countryCode);
+        }
+        if (!origin) {
+          throw new Error(
+            "CJ has no available shipping method for this product to " + countryName +
+            ". Mercova checked stocked warehouses: " + candidateOrigins.join(", ") +
+            (lastRouteError ? ". Last CJ response: " + lastRouteError.slice(0, 180) : "") +
+            ". Choose a product with a supported route or available warehouse."
+          );
         }
         const group = groupedLines.get(origin) ?? { products: [], itemCount: 0 };
         group.products.push({
@@ -675,12 +1024,9 @@ Deno.serve(async (req: Request) => {
 
       if (!groupedLines.size) return response({ error: "No CJ Dropshipping product mappings were found for this order. Check that the products were imported from the connected CJ account." }, 422);
 
-      const address = asRecord(order.shipping_address);
-      const destinationCode = countryCodeForCJ(address.country_code || address.countryCode || address.country);
       const customerName = String(address.full_name ?? address.name ?? "").trim().slice(0, 50);
       const addressLine1 = String(address.address_line1 ?? address.address ?? address.street ?? "").trim().slice(0, 500);
       const city = String(address.city ?? "").trim().slice(0, 50);
-      const countryName = String(address.country ?? "").trim().slice(0, 50);
       const phone = String(address.phone ?? "").trim().slice(0, 20);
       if (!customerName || !addressLine1 || !city || !countryName) {
         throw new Error("The buyer delivery address is incomplete. A recipient name, address, city and country are required by CJ.");

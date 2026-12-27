@@ -21,6 +21,7 @@ type CartProduct = {
   is_active: boolean;
   product_images: { storage_path: string; sort_order: number }[];
   product_variants: { id: string; variant_label: string; price: number | null; stock_quantity: number | null; is_active: boolean }[];
+  source_provider: string | null;
 };
 
 const formatMoney = (amount: number, currency: string) => {
@@ -64,7 +65,7 @@ export default function CartPage() {
         supabase.auth.getUser(),
         lines.length
           ? supabase.from('products')
-              .select('id,name,slug,price,currency,stock_quantity,reserved_quantity,shipping_mode,shipping_fee,shipping_country_code,shipping_method,shipping_eta,shipping_quote_expires_at,status,is_active,product_images(storage_path,sort_order),product_variants(id,variant_label,price,stock_quantity,is_active)')
+              .select('id,name,slug,price,currency,stock_quantity,reserved_quantity,shipping_mode,shipping_fee,shipping_country_code,shipping_method,shipping_eta,shipping_quote_expires_at,status,is_active,product_images(storage_path,sort_order),product_variants(id,variant_label,price,stock_quantity,is_active),source_provider')
               .in('id', lines.map((line) => line.product_id))
           : Promise.resolve({ data: [], error: null }),
       ]);
@@ -90,6 +91,8 @@ export default function CartPage() {
     (Boolean(line.variant_id) && (!variant || !variant.is_active || (variant.stock_quantity !== null && variant.stock_quantity < line.quantity))) ||
     (!line.variant_id && (product.product_variants ?? []).some((item) => item.is_active))
   );
+  const hasCJProduct = cartRows.some(({ product }) => product?.source_provider === 'cjdropshipping');
+  const cjNigeriaBlocked = hasCJProduct && countryCode === 'NG';
   const currencyTotals = cartRows.reduce<Record<string, number>>((totals, { line, product, unitPrice }) => {
     if (product) {
       const currencyCode = product.currency.trim().toUpperCase();
@@ -113,6 +116,7 @@ export default function CartPage() {
     setError('');
     setNotice('');
     if (!userId) { setAuthOpen(true); return; }
+    if (cjNigeriaBlocked) { setError('CJ Dropshipping products cannot be delivered within Nigeria. Remove the CJ product or choose an international delivery country. Manual Mercova products remain available nationwide.'); return; }
     if (!postalCode.trim() || postalCode.trim().length < 2 || !/^[A-Za-z0-9\s-]{2,20}$/.test(postalCode.trim())) { setError('Enter a valid delivery postcode before placing your order.'); return; }
     if (!lines.length || hasUnavailable) {
       setError('Refresh your cart and remove unavailable products before placing your order.');
@@ -136,13 +140,24 @@ export default function CartPage() {
       },
       p_buyer_note: buyerNote.trim() || null,
     };
-    let checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
-    if (checkoutResult.error?.code === '23505') {
-      checkoutResult = await supabase.rpc('create_marketplace_orders', checkoutPayload);
-    }
-    const { data, error: checkoutError } = checkoutResult;
+    const { data, error: checkoutError } = await supabase.functions.invoke('mercova-cj-supplier', {
+      body: {
+        action: 'create_checkout_orders',
+        checkoutId,
+        items: checkoutPayload.p_items,
+        shippingAddress: checkoutPayload.p_shipping_address,
+        buyerNote: checkoutPayload.p_buyer_note,
+      },
+    });
     if (checkoutError) {
-      setError(checkoutError.message);
+      let message = checkoutError.message;
+      try {
+        const responseBody = await checkoutError.context?.json();
+        if (typeof responseBody?.error === 'string') message = responseBody.error;
+      } catch {
+        // Keep the function error message when its response body is unavailable.
+      }
+      setError(message);
       setBusy(false);
       return;
     }
@@ -176,7 +191,7 @@ export default function CartPage() {
               {cartRows.map(({ line, product, variant, unitPrice }) => product ? (
                 <article key={line.product_id + ':' + (line.variant_id ?? 'default')} className="flex gap-4 rounded-2xl border border-black/[.05] bg-white p-4 shadow-sm sm:p-5">
                   <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-[#f1f1f1] sm:h-28 sm:w-28">{product.product_images?.[0] && <img className="h-full w-full object-cover" src={supabase.storage.from('product-images').getPublicUrl(product.product_images[0].storage_path).data.publicUrl} alt={product.name} />}</div>
-                  <div className="min-w-0 flex-1"><h2 className="font-bold">{product.name}</h2>{(variant?.variant_label || line.variant_label) && <p className="mt-1 text-[10px] font-bold text-[#555]">Option: {variant?.variant_label || line.variant_label}</p>}<p className="mt-1 text-sm font-extrabold text-[#D71920]">{formatMoney(unitPrice, product.currency)}</p>{product.shipping_mode === 'included' ? <p className="mt-1 text-[10px] font-semibold text-green-700">Nationwide delivery included</p> : product.shipping_mode === 'separate' ? <p className="mt-1 text-[10px] font-semibold text-[#555]">Nationwide delivery: {formatMoney(Number(product.shipping_fee), product.currency)} per unit</p> : null}<p className="mt-1 text-[10px] text-[#888]">{product.stock_quantity === null ? 'Stock not tracked' : Math.max(0, product.stock_quantity - product.reserved_quantity) + ' available'}</p><div className="mt-3 flex flex-wrap items-center gap-3"><label className="text-[10px] font-bold text-[#777]">Qty <input type="number" min="1" max="99" value={line.quantity} onChange={(event) => updateQuantity(line.product_id, line.variant_id, Number(event.target.value) || 1)} className="ml-2 w-16 rounded-lg border border-black/10 px-2 py-1.5 text-xs text-[#222]" /></label><button type="button" onClick={() => removeItem(line.product_id, line.variant_id)} className="text-[10px] font-bold text-[#D71920]">Remove</button></div></div>
+                  <div className="min-w-0 flex-1"><h2 className="font-bold">{product.name}</h2>{(variant?.variant_label || line.variant_label) && <p className="mt-1 text-[10px] font-bold text-[#555]">Option: {variant?.variant_label || line.variant_label}</p>}<p className="mt-1 text-sm font-extrabold text-[#D71920]">{formatMoney(unitPrice, product.currency)}</p>{product.source_provider === 'cjdropshipping' ? <p className="mt-1 text-[10px] font-semibold text-blue-700">International CJ delivery calculated at checkout</p> : product.shipping_mode === 'included' ? <p className="mt-1 text-[10px] font-semibold text-green-700">Nationwide delivery included</p> : product.shipping_mode === 'separate' ? <p className="mt-1 text-[10px] font-semibold text-[#555]">Nationwide delivery: {formatMoney(Number(product.shipping_fee), product.currency)} per unit</p> : null}<p className="mt-1 text-[10px] text-[#888]">{product.stock_quantity === null ? 'Stock not tracked' : Math.max(0, product.stock_quantity - product.reserved_quantity) + ' available'}</p><div className="mt-3 flex flex-wrap items-center gap-3"><label className="text-[10px] font-bold text-[#777]">Qty <input type="number" min="1" max="99" value={line.quantity} onChange={(event) => updateQuantity(line.product_id, line.variant_id, Number(event.target.value) || 1)} className="ml-2 w-16 rounded-lg border border-black/10 px-2 py-1.5 text-xs text-[#222]" /></label><button type="button" onClick={() => removeItem(line.product_id, line.variant_id)} className="text-[10px] font-bold text-[#D71920]">Remove</button></div></div>
                   <p className="hidden shrink-0 text-sm font-black sm:block">{formatMoney(unitPrice * line.quantity, product.currency)}</p>
                 </article>
               ) : <article key={line.product_id + ':' + (line.variant_id ?? 'default')} className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">This product is no longer available. <button onClick={() => removeItem(line.product_id, line.variant_id)} className="ml-2 font-bold underline">Remove from cart</button></article>)}
@@ -195,10 +210,11 @@ export default function CartPage() {
                 <label className="text-[11px] font-bold">Postcode <span className="text-[#D71920]">(required)</span><input required minLength={2} pattern="[A-Za-z0-9\s-]{2,20}" maxLength={20} value={postalCode} onChange={(event) => setPostalCode(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Enter delivery postcode" /></label>
                 <label className="text-[11px] font-bold">Note to seller (optional)<textarea rows={3} maxLength={1000} value={buyerNote} onChange={(event) => setBuyerNote(event.target.value)} className="mt-1.5 w-full rounded-xl border border-black/10 px-3 py-3 text-sm outline-none focus:border-[#D71920]" placeholder="Delivery directions or product preferences." /></label>
               </div>
-              <div className="mt-5 border-t border-black/[.06] pt-4"><div className="flex items-start justify-between gap-4"><span className="pt-1 text-xs text-[#777]">Order totals by currency</span><div className="text-right">{Object.entries(currencyTotals).map(([currencyCode, amount]) => <strong key={currencyCode} className="block text-lg font-black">{formatMoney(amount, currencyCode)}</strong>)}</div></div><p className="mt-2 text-[10px] leading-5 text-[#999]">Delivery postcode is required for every order. Sellers may include delivery in the product price or charge a flat nationwide delivery fee. CJ calculates its final freight using your delivery address before the seller dispatches your order.</p></div>
+              <div className="mt-5 border-t border-black/[.06] pt-4"><div className="flex items-start justify-between gap-4"><span className="pt-1 text-xs text-[#777]">Current cart estimate by currency</span><div className="text-right">{Object.entries(currencyTotals).map(([currencyCode, amount]) => <strong key={currencyCode} className="block text-lg font-black">{formatMoney(amount, currencyCode)}</strong>)}</div></div><p className="mt-2 text-[10px] leading-5 text-[#999]">Delivery postcode is required for every order. For manual products, sellers may include delivery in the product price or charge a flat nationwide delivery fee. For CJ products, Mercova checks international delivery availability and adds a live CJ freight quote for your destination before creating the order. CJ products cannot be delivered within Nigeria; manual products remain available nationwide.</p></div>
+              {cjNigeriaBlocked && <p role="alert" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">CJ Dropshipping products are international-delivery-only. Remove the CJ product to continue with Nigerian delivery, or enter an international delivery address.</p>}
               {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">{error}</p>}
               {notice && <p role="status" className="mt-4 rounded-xl bg-green-50 px-4 py-3 text-xs text-green-800">{notice}</p>}
-              <button disabled={busy || hasUnavailable || !lines.length} type="submit" className="mt-5 w-full rounded-full bg-[#D71920] px-5 py-4 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Creating your orders…' : !userId ? 'Sign in to place order' : 'Place order'}</button>
+              <button disabled={busy || hasUnavailable || cjNigeriaBlocked || !lines.length} type="submit" className="mt-5 w-full rounded-full bg-[#D71920] px-5 py-4 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Creating your orders…' : !userId ? 'Sign in to place order' : 'Place order'}</button>
               {!userId && <p className="mt-3 text-center text-[10px] text-[#888]">A Mercova account is required to place and track orders.</p>}
             </form>
           </div>

@@ -8,7 +8,7 @@ type SourceRow = {
   variant_data: unknown[]; external_product_id: string; catalogue_item_id: string | null;
   shipping_mode: 'seller_arranged' | 'included' | 'separate'; shipping_cost_usd: number;
   shipping_country_code: string | null; shipping_postal_code: string | null;
-  shipping_quote_updated_at: string | null; shipping_quote_expires_at: string | null;
+  shipping_quotes: unknown[]; shipping_quote_updated_at: string | null; shipping_quote_expires_at: string | null;
   shipping_method: string | null; shipping_eta: string | null;
 };
 type ProductRow = {
@@ -38,8 +38,6 @@ export default function SellerProductManager({ ownerId, onChanged }: {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [shippingMode, setShippingMode] = useState<'included' | 'separate'>('separate');
-  const [shippingFeeNgn, setShippingFeeNgn] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState<ProductRow | null>(null);
@@ -61,7 +59,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setError('');
     const [productsResult, categoriesResult] = await Promise.all([
       supabase.from('products')
-        .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)', { count: 'exact' })
+        .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quotes,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)', { count: 'exact' })
         .eq('owner_id', ownerId).order('created_at', { ascending: false }).range(0, 23),
       supabase.from('categories').select('id,name').eq('is_active', true).order('sort_order'),
     ]);
@@ -79,7 +77,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setLoadingMore(true);
     const from = items.length;
     const { data, error: queryError } = await supabase.from('products')
-      .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)')
+      .select('id,name,slug,sku,category_id,shipping_mode,shipping_fee,short_description,description,price,compare_at_price,currency,stock_quantity,status,created_at,external_image_url,product_images(id,storage_path,alt_text,sort_order),vendor_product_sources(id,source_price,source_currency,exchange_rate,exchange_rate_updated_at,margin_percent,auto_update_price,variant_data,external_product_id,shipping_mode,shipping_cost_usd,catalogue_item_id,shipping_country_code,shipping_postal_code,shipping_quotes,shipping_quote_updated_at,shipping_quote_expires_at,shipping_method,shipping_eta)')
       .eq('owner_id', ownerId).order('created_at', { ascending: false }).range(from, from + 23);
     if (queryError) setError(queryError.message);
     else setItems((current) => [...current, ...((data ?? []) as unknown as ProductRow[])]);
@@ -99,9 +97,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     setDescription(item.description ?? '');
     setExternalImage(item.external_image_url ?? '');
     setMargin(String(source?.margin_percent ?? 30));
-    setAutoPrice(Boolean(source?.auto_update_price) && source?.shipping_mode !== 'included');
-    setShippingMode(source?.shipping_mode === 'included' ? 'included' : 'separate');
-    setShippingFeeNgn(String(item.shipping_fee ?? 0));
+    setAutoPrice(Boolean(source?.auto_update_price));
     setNewPhotos([]);
     setError('');
     setNotice('');
@@ -152,9 +148,7 @@ export default function SellerProductManager({ ownerId, onChanged }: {
     if (numericStock !== null && (!Number.isInteger(numericStock) || numericStock < 0)) { setError('Stock must be a whole number of zero or more.'); return; }
     const source = editing.vendor_product_sources?.[0];
     if (source && (!Number.isFinite(numericMargin) || numericMargin < 0 || numericMargin > 1000)) { setError('Margin must be between 0 and 1000 percent.'); return; }
-    const numericShippingFee = shippingMode === 'separate' ? Number(shippingFeeNgn) : 0;
-    if (source && shippingMode === 'separate' && (!Number.isFinite(numericShippingFee) || numericShippingFee <= 0)) { setError('Enter a flat nationwide delivery fee greater than zero.'); return; }
-    if (source && shippingMode === 'included' && autoPrice) { setError('For included delivery, turn off automatic pricing and enter a final product price that already covers delivery.'); return; }
+    const numericShippingFee = 0;
     if (source && !autoPrice) {
       const minimumCost = Number(source.source_price) * Number(source.exchange_rate);
       if (numericPrice < minimumCost) { setError('Your manual selling price cannot be lower than supplier cost' + (source.shipping_mode === 'included' ? ' plus included shipping' : '') + '.'); return; }
@@ -169,13 +163,26 @@ export default function SellerProductManager({ ownerId, onChanged }: {
       short_description: shortDescription.trim() || null, description: description.trim() || null,
       price: finalPrice, compare_at_price: numericCompare, stock_quantity: numericStock,
       external_image_url: externalImage.trim() || null,
-      ...(source ? { shipping_mode: shippingMode, shipping_fee: numericShippingFee, shipping_country_code: null, shipping_method: null, shipping_eta: null, shipping_quote_updated_at: null, shipping_quote_expires_at: null } : {}),
+      ...(source ? {
+        shipping_mode: 'seller_arranged', shipping_fee: numericShippingFee,
+        shipping_country_code: null,
+        shipping_method: 'CJ live international quote', shipping_eta: null,
+        shipping_quote_updated_at: null,
+        shipping_quote_expires_at: null,
+      } : {}),
     }).eq('id', editing.id).eq('owner_id', ownerId);
     if (updateError) { setError(updateError.message); setBusy(false); return; }
 
     if (source) {
       const { error: sourceError } = await supabase.from('vendor_product_sources').update({
-        margin_percent: numericMargin, auto_update_price: autoPrice, shipping_mode: shippingMode, shipping_cost_usd: 0, shipping_country_code: null, shipping_postal_code: null, shipping_method: null, shipping_eta: null, shipping_quotes: [], shipping_quote_updated_at: null, shipping_quote_expires_at: null,
+        margin_percent: numericMargin, auto_update_price: autoPrice, shipping_mode: 'seller_arranged',
+        shipping_cost_usd: 0,
+        shipping_country_code: null,
+        shipping_postal_code: null,
+        shipping_method: 'CJ live international quote', shipping_eta: null,
+        shipping_quotes: [],
+        shipping_quote_updated_at: null,
+        shipping_quote_expires_at: null,
       }).eq('id', source.id).eq('owner_id', ownerId);
       if (sourceError) { setError('Product details were saved, but supplier pricing settings could not be saved: ' + sourceError.message); setBusy(false); await load(); return; }
     }
@@ -244,12 +251,8 @@ export default function SellerProductManager({ ownerId, onChanged }: {
           <label className="text-xs font-bold md:col-span-2">Short description<input value={shortDescription} onChange={(e) => setShortDescription(e.target.value)} maxLength={220} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label>
           <label className="text-xs font-bold md:col-span-2">Full description<textarea rows={5} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={5000} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label>
           <label className="text-xs font-bold md:col-span-2">External product image URL<input type="url" value={externalImage} onChange={(e) => setExternalImage(e.target.value)} placeholder="CJ image URL (optional)" className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label>
-          {editing.vendor_product_sources?.[0] && <div className="rounded-xl bg-[#f8f8f8] p-4 md:col-span-2"><p className="text-xs font-extrabold">CJ supplier pricing</p><p className="mt-2 text-[11px] text-[#666]">Supplier cost: {Number(editing.vendor_product_sources[0].source_price).toFixed(2)} {editing.vendor_product_sources[0].source_currency} · Rate: ₦{Number(editing.vendor_product_sources[0].exchange_rate).toFixed(2)} per USD · Updated {new Date(editing.vendor_product_sources[0].exchange_rate_updated_at).toLocaleString()}</p><label className="mt-3 block text-xs font-bold">Profit margin (%)<input type="number" min="0" max="1000" step="0.5" value={margin} onChange={(e) => setMargin(e.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label><label className="mt-3 flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={autoPrice} onChange={(e) => setAutoPrice(e.target.checked)} />Automatically recalculate selling price when the daily exchange rate refreshes</label><p className="mt-2 text-[10px] text-[#888]">Turn this off to keep your own manual selling price. Daily updates are applied when the seller supplier workspace refreshes its rate.</p><div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <label className="text-[10px] font-bold">Shipping pricing<select value={shippingMode} onChange={(e) => { const mode = e.target.value as 'included' | 'separate'; setShippingMode(mode); if (mode === 'included') setAutoPrice(false); }} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs"><option value="included">Include delivery in product price</option><option value="separate">Charge flat nationwide delivery fee</option></select></label>
-              {shippingMode === 'separate' && <label className="text-[10px] font-bold">Nationwide delivery fee per unit (₦)<input required type="number" min="1" step="1" value={shippingFeeNgn} onChange={(e) => setShippingFeeNgn(e.target.value)} className="mt-1 w-full rounded-lg border border-black/10 bg-white px-3 py-2.5 text-xs" placeholder="e.g. 2500" /></label>}
-            </div>
-            <p className="mt-2 text-[10px] leading-5 text-[#777]">Buyers enter their own postcode at checkout. CJ calculates actual freight against the buyer's delivery address when you submit the paid order. Included delivery requires a manual product price that already covers delivery; separate delivery uses your flat nationwide fee.</p>
-            <p className="mt-2 text-[10px] text-[#666]">Shipping: {shippingMode === 'included' ? 'Included in product price' : 'Flat nationwide fee ' + money(Number(shippingFeeNgn) || 0)}. Buyers provide their postcode at checkout.</p><p className="mt-2 text-xs font-bold">{autoPrice ? 'Estimated product price' : 'Your selling price'}: {autoPrice ? money(Math.ceil((Number(editing.vendor_product_sources[0].source_price) * Number(editing.vendor_product_sources[0].exchange_rate) * (1 + (Number(margin) || 0) / 100)) / 10) * 10) : money(Number(price) || 0)}</p></div>}
+          {editing.vendor_product_sources?.[0] && <div className="rounded-xl bg-[#f8f8f8] p-4 md:col-span-2"><p className="text-xs font-extrabold">CJ supplier pricing</p><p className="mt-2 text-[11px] text-[#666]">Supplier cost: {Number(editing.vendor_product_sources[0].source_price).toFixed(2)} {editing.vendor_product_sources[0].source_currency} · Rate: ₦{Number(editing.vendor_product_sources[0].exchange_rate).toFixed(2)} per USD · Updated {new Date(editing.vendor_product_sources[0].exchange_rate_updated_at).toLocaleString()}</p><label className="mt-3 block text-xs font-bold">Profit margin (%)<input type="number" min="0" max="1000" step="0.5" value={margin} onChange={(e) => setMargin(e.target.value)} className="mt-2 w-full rounded-xl border border-black/10 px-4 py-3 text-sm" /></label><label className="mt-3 flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={autoPrice} onChange={(e) => setAutoPrice(e.target.checked)} />Automatically recalculate selling price when the daily exchange rate refreshes</label><p className="mt-2 text-[10px] text-[#888]">Turn this off to keep your own manual selling price. Daily updates are applied when the seller supplier workspace refreshes its rate.</p>
+              <p className="mt-3 text-[10px] leading-5 text-[#777]">CJ listings are available for international delivery only. Mercova calculates live freight using the buyer's destination and postcode at checkout and adds it to the order total. Nigerian buyers can still order manual Mercova listings nationwide.</p><p className="mt-2 text-xs font-bold">{autoPrice ? 'Estimated product price' : 'Your selling price'}: {autoPrice ? money(Math.ceil((Number(editing.vendor_product_sources[0].source_price) * Number(editing.vendor_product_sources[0].exchange_rate) * (1 + (Number(margin) || 0) / 100)) / 10) * 10) : money(Number(price) || 0)}</p></div>}
           <div className="md:col-span-2"><p className="text-xs font-bold">Current product photos</p><div className="mt-2 flex flex-wrap gap-3">{editing.product_images.map((image) => <div key={image.id} className="relative"><img src={supabase.storage.from('product-images').getPublicUrl(image.storage_path).data.publicUrl} alt={image.alt_text ?? name} className="h-20 w-20 rounded-lg bg-gray-100 object-cover" /><button type="button" disabled={busy} onClick={() => void removeImage(image)} className="mt-1 text-[10px] font-bold text-red-600">Remove</button></div>)}{editing.external_image_url && <img src={editing.external_image_url} alt="" className="h-20 w-20 rounded-lg bg-gray-100 object-cover" />}</div><label className="mt-4 block text-xs font-bold">Add photos<input type="file" multiple accept="image/jpeg,image/png,image/webp,image/avif" onChange={choosePhotos} className="mt-2 block w-full text-xs" /></label>{newPhotos.length > 0 && <p className="mt-2 text-[10px] text-[#777]">{newPhotos.length} new photo(s) selected.</p>}</div>
         </div>
         {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-xs text-red-700">{error}</p>}
