@@ -112,17 +112,13 @@ as $phase24b_cron$
 declare
   v_project_url text;
   v_cron_secret text;
-  v_api_key text;
 begin
   select decrypted_secret into v_project_url
   from vault.decrypted_secrets where name = 'project_url' limit 1;
   select decrypted_secret into v_cron_secret
   from vault.decrypted_secrets where name = 'mercova_cj_tracking_cron_secret' limit 1;
-  select decrypted_secret into v_api_key
-  from vault.decrypted_secrets where name = 'mercova_supabase_secret_key' limit 1;
-
-  if coalesce(v_project_url, '') = '' or coalesce(v_cron_secret, '') = '' or coalesce(v_api_key, '') = '' then
-    raise warning 'Mercova CJ tracking cron is waiting for Vault secrets mercova_cj_tracking_cron_secret and mercova_supabase_secret_key.';
+  if coalesce(v_project_url, '') = '' or coalesce(v_cron_secret, '') = '' then
+    raise warning 'Mercova CJ tracking cron is waiting for Vault secret mercova_cj_tracking_cron_secret.';
     return;
   end if;
 
@@ -130,7 +126,6 @@ begin
     url := rtrim(v_project_url, '/') || '/functions/v1/mercova-cj-supplier',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'apikey', v_api_key,
       'x-mercova-cron-secret', v_cron_secret
     ),
     body := jsonb_build_object('action', 'sync_tracking_batch'),
