@@ -15,14 +15,6 @@ type Product = {
   product_images: { storage_path: string; alt_text: string | null; sort_order: number }[];
 };
 
-const fallbackImage = 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?auto=format&fit=crop&w=900&q=85';
-const formatPrice = (price: number, currency: string) => new Intl.NumberFormat('en-NG', { style: 'currency', currency: currency || 'NGN', maximumFractionDigits: 0 }).format(price);
-
-function imageFor(product: Product) {
-  const first = [...(product.product_images ?? [])].sort((a, b) => a.sort_order - b.sort_order)[0];
-  return first ? supabase.storage.from('product-images').getPublicUrl(first.storage_path).data.publicUrl : product.external_image_url || fallbackImage;
-}
-
 export default function SellerStorefront() {
   const slug = decodeURIComponent(window.location.pathname.replace(/\/+$/, '').split('/').filter(Boolean).at(-1) ?? '');
   const [store, setStore] = useState<Store | null>(null);
