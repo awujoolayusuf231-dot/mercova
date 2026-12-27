@@ -119,7 +119,7 @@ begin
   select decrypted_secret into v_cron_secret
   from vault.decrypted_secrets where name = 'mercova_cj_tracking_cron_secret' limit 1;
   select decrypted_secret into v_api_key
-  from vault.decrypted_secrets where name = 'secret_key' limit 1;
+  from vault.decrypted_secrets where name = 'mercova_supabase_secret_key' limit 1;
 
   if coalesce(v_project_url, '') = '' or coalesce(v_cron_secret, '') = '' or coalesce(v_api_key, '') = '' then
     raise warning 'Mercova CJ tracking cron is waiting for Vault secrets mercova_cj_tracking_cron_secret and secret_key.';
