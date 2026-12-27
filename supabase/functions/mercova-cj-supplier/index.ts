@@ -371,7 +371,7 @@ async function syncCJTrackingForOrder(admin: AdminClient, ownerId: string, order
     .select("cj_order_status,tracking_number,tracking_provider,tracking_url,delivered_at")
     .eq("order_id", orderId).eq("owner_id", ownerId).eq("provider", "cjdropshipping").eq("status", "submitted");
   if (refreshed.error) throw new Error("Tracking was synchronized, but the final shipment state could not be checked.");
-  const rows = refreshed.data ?? [];
+  const rows: Array<{ cj_order_status: string | null; tracking_number: string | null; tracking_provider: string | null; tracking_url: string | null; delivered_at: string | null }> = refreshed.data ?? [];
   const allDelivered = rows.length > 0 && rows.every((row) => String(row.cj_order_status ?? "").toUpperCase() === "DELIVERED");
   const anyShipped = rows.some((row) => ["SHIPPED", "DELIVERED"].includes(String(row.cj_order_status ?? "").toUpperCase()));
   const trackingRows = rows.filter((row) => typeof row.tracking_number === "string" && row.tracking_number.trim());
