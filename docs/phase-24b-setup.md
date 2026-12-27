@@ -4,7 +4,7 @@
 
 The migration creates a 30-minute Supabase Cron job named `mercova-cj-tracking-sync`. It invokes the CJ supplier Edge Function in batch mode and refreshes up to 10 eligible orders per run. Delivered orders are excluded. Each seller's existing encrypted CJ connection is used; the job does not submit new supplier orders or pay CJ.
 
-The scheduled endpoint uses a dedicated secret header. It does not use or expose a publishable key, service-role key, or seller session token.
+The scheduled endpoint uses a dedicated secret header. It does not use or expose a publishable key, service-role key, or seller session token. Keep the cron secret private; only trusted database roles should have direct database login access because pg_net temporarily stores request headers while a call is queued.
 
 ### One-time secret configuration
 
@@ -12,14 +12,13 @@ The scheduled endpoint uses a dedicated secret header. It does not use or expose
 2. In Supabase Dashboard → Edge Functions → Secrets, add:
    - Name: `MERCOVA_CJ_TRACKING_CRON_SECRET`
    - Value: the generated secret.
-3. In Supabase SQL Editor, store the exact same cron value in Vault, and store your Supabase project secret key as `mercova_supabase_secret_key` (use the project secret/service-role key, never the publishable key):
+3. In Supabase SQL Editor, store the exact same cron value in Vault:
 
 ```sql
 select vault.create_secret('<same-generated-cron-secret>', 'mercova_cj_tracking_cron_secret');
-select vault.create_secret('<supabase-project-secret-key>', 'mercova_supabase_secret_key');
 ```
 
-The migration already stores the project URL in Vault as `project_url`. The cron sends the Vault-stored project secret key in the `apikey` header so the Supabase gateway accepts the request, plus the dedicated cron secret header checked by the function itself. If either Vault secret is absent, the cron safely skips the request and writes a warning. If the Edge Function cron secret is missing or different, the request will be rejected with HTTP 401; confirm all values match before relying on automated tracking.
+The migration already stores the project URL in Vault as `project_url`. The cron sends only the dedicated, least-privilege cron secret header; the function checks it and permits only the batch tracking action. It does not put the project's service-role/secret API key into the pg_net request queue. If the Vault secret is absent, the cron safely skips the request and writes a warning. If the Edge Function cron secret is missing or different, the request will be rejected with HTTP 401; confirm both values match before relying on automated tracking.
 
 Deploy `mercova-cj-supplier` with JWT gateway verification disabled because the function performs its own authentication:
 - Normal seller requests still require a valid Supabase user JWT, verified with `admin.auth.getUser(jwt)`.
